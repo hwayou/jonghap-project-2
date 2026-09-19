@@ -1,0 +1,62 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        결정이 확정되기 전 제안 단계부터 작성하고 댓글로 논의합니다.
+        논의 후 같은 글의 본문에 결정과 이유를 정리하고, 상태를 Proposed에서 Accepted 또는 Rejected로 변경합니다.
+        채택하려면 제안자 외 팀원 최소 한 명의 승인이 필요하며, 명시적인 반대 의견이 있으면 먼저 조율합니다.
+        승인은 댓글로 남기고, 결정 정보에 결정일과 결정 참여자를 기록합니다.
+        채택된 결정을 바꿀 때는 새 ADR을 제안합니다. 새 ADR이 채택되면 기존 글을 Superseded로 표시하고 두 글을 서로 연결하며, 기존 결정과 근거는 보존합니다.
+  - type: textarea
+    id: decision-info
+    attributes:
+      label: 결정 정보
+      description: Proposed 상태로 시작해 제안자와 제안일을 적습니다. 결정 후 상태를 변경하고 결정일과 결정 참여자를 추가합니다.
+      placeholder: |
+        - 상태: Proposed
+        - 제안자:
+        - 제안일: YYYY-MM-DD
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 배경·문제
+      description: 해결할 문제, 제약과 선택 기준을 작성합니다. 논의 중 확인된 맥락도 보충합니다.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 검토한 대안
+      description: 후보와 각 대안의 장단점을 작성합니다. 논의 중 추가로 검토한 대안과 비교 근거도 보충합니다.
+      placeholder: |
+        - 대안 A:
+          - 장점:
+          - 단점:
+        - 대안 B:
+          - 장점:
+          - 단점:
+    validations:
+      required: true
+  - type: textarea
+    id: decision
+    attributes:
+      label: 결정 및 이유
+      description: 최초 등록 시 추천안이 있으면 작성합니다. 결정 후 선택한 대안과 채택 이유 또는 제안 기각 이유를 기록합니다.
+    validations:
+      required: false
+  - type: textarea
+    id: consequences
+    attributes:
+      label: 영향
+      description: 예상 영향이 있으면 작성하고 논의 중 보충합니다. 결정 시 이점, 감수할 단점과 필요한 후속 작업을 정리합니다.
+    validations:
+      required: false
+  - type: textarea
+    id: references
+    attributes:
+      label: 관련 자료
+      description: 관련 Issue, 회의록, 문서나 ADR이 있으면 연결합니다. 구현 PR 등 후속 자료도 추가할 수 있습니다.
+    validations:
+      required: false
