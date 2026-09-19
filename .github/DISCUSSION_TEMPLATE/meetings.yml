@@ -1,0 +1,48 @@
+title: "정기회의 000: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        회의 전에 회의 정보와 안건을 작성합니다. 회의 후 같은 글의 본문에 주요 논의, 결정 사항과 후속 작업을 보충합니다.
+        제목은 번호와 핵심 주제를 짧게 작성합니다.
+  - type: textarea
+    id: meeting-info
+    attributes:
+      label: 정보
+      placeholder: |
+        - 장소:
+        - 일시: YYYY-MM-DD HH:MM KST
+        - 참석 예정자:
+        - 기록자:
+    validations:
+      required: true
+  - type: textarea
+    id: agenda
+    attributes:
+      label: 안건 및 결정
+      description: 논의할 주제를 목록으로 작성합니다. 회의 후 추가 안건 및 기존 안건의 결과를 보충합니다.
+      placeholder: |
+        - 안건1
+         - 결정:
+
+        - 안건2
+         - 결정:
+    validations:
+      required: true
+  - type: textarea
+    id: follow-up
+    attributes:
+      label: 후속 작업
+      description: 구체 후속 업무를 액션아이템으로 지정합니다.
+      placeholder: |
+        - 액션아이템1
+         — 담당자:
+         - 완료기준:
+         - 마감기한:
+
+        - 액션아이템2
+         — 담당자:
+         - 완료기준:
+         - 마감기한:
+    validations:
+      required: false
