@@ -3,7 +3,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        회의 전에 회의 정보와 안건을 작성합니다. 회의 후 같은 글의 본문에 주요 논의, 결정 사항과 후속 작업을 보충합니다.
+        회의 전에 회의 정보와 안건을 작성합니다. 회의 후 같은 글의 본문에 회의 결과를 먼저 요약하고, 안건별 주요 논의·결정과 후속 작업을 보충합니다.
         제목은 번호와 핵심 주제를 짧게 작성합니다.
   - type: textarea
     id: meeting-info
@@ -16,6 +16,17 @@ body:
         - 기록자:
     validations:
       required: true
+  - type: textarea
+    id: meeting-results
+    attributes:
+      label: 회의 결과
+      description: 회의 후 핵심 결과를 짧게 요약합니다. 결정과 검토 중인 의견·보류 사항을 구분합니다.
+      placeholder: |
+        - 핵심 결과:
+        - 미정·보류:
+        - 다음 회의:
+    validations:
+      required: false
   - type: textarea
     id: agenda
     attributes:
