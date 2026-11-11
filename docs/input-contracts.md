@@ -3,6 +3,9 @@
 - 상태: **검토용 초안**, `0.1-draft`
 - 관련 이슈: [#49 초기 모델·재생 입력·예측 출력 계약 확정](https://github.com/hwayou/jonghap-project-2/issues/49)
 - 요구사항: [PRD 002](https://github.com/hwayou/jonghap-project-2/discussions/47)
+- Python 구현: [dto.py](../src/dilemma_zone/dto.py). 표준 라이브러리의 불변 `dataclass`·`Enum`을 사용하며 목록은 `tuple`로 표현한다.
+
+구현 검증: 저장소 루트에서 `PYTHONPATH=src python3 -B -m unittest discover -s tests -v`를 실행한다.
 
 신호등 검출 모델, 정지선 검출 모델, 카메라의 IMU가 앱에 제공할 데이터의 형식과 의미를 제안한다. 실제 모델의 출력·전처리와 대조해 확정할 초안이다.
 
