@@ -1,0 +1,303 @@
+from dataclasses import dataclass, field
+from enum import StrEnum
+from math import isfinite
+from typing import Literal
+
+from dilemma_zone.domain.values import (
+    Judgement,
+    NotificationIntent,
+    classify_conditions,
+)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Issue:
+    code: str
+    detail: str
+
+    def __post_init__(self) -> None:
+        if not self.code.strip() or not self.detail.strip():
+            raise ValueError("an issue requires a code and detail")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TimePoint:
+    clock_id: str
+    ns: int
+
+    def __post_init__(self) -> None:
+        if not self.clock_id.strip() or type(self.ns) is not int or self.ns < 0:
+            raise ValueError(
+                "time requires a clock and nonnegative integer nanoseconds"
+            )
+
+
+class Movement(StrEnum):
+    STRAIGHT = "straight"
+    LEFT = "left"
+    UNKNOWN = "unknown"
+
+
+class SignalColor(StrEnum):
+    RED = "red"
+    YELLOW = "yellow"
+    GREEN = "green"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class DrivingContext:
+    approach_id: str | None
+    movement: Movement
+    signal_id: str | None
+    stop_line_id: str | None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SignalState:
+    approach_id: str
+    signal_id: str
+    movement: Movement
+    color: SignalColor
+    yellow_event_id: str | None = None
+    yellow_started_at: TimePoint | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SignalTiming:
+    signal_id: str
+    movement: Movement
+    yellow_duration_s: float
+
+    def __post_init__(self) -> None:
+        if not isfinite(self.yellow_duration_s) or self.yellow_duration_s <= 0:
+            raise ValueError("yellow duration must be finite and positive")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ObservationMeta:
+    session_id: str
+    record_id: str
+    provider_id: str
+    source_at: TimePoint
+    received_at: TimePoint
+    aligned_at: TimePoint | None
+    origin: Literal["live", "replay", "synthetic"]
+    target_id: str | None = None
+    confidence: float | None = None
+    configuration_id: str | None = None
+    calibration_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if not all(
+            (self.session_id.strip(), self.record_id.strip(), self.provider_id.strip())
+        ):
+            raise ValueError("observation requires session, record and provider IDs")
+        if self.confidence is not None and (
+            not isfinite(self.confidence) or not 0 <= self.confidence <= 1
+        ):
+            raise ValueError("confidence must be finite and between 0 and 1")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Observation[T]:
+    value: T | None
+    meta: ObservationMeta
+    issues: tuple[Issue, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.value is None and not self.issues:
+            raise ValueError("an unavailable observation requires a reason")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MotionObservations:
+    distance: Observation[float] | None = None
+    arrival_time: Observation[float] | None = None
+    acceleration: Observation[float] | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class DrivingObservations:
+    direction: Observation[DrivingContext] | None = None
+    speed: Observation[float] | None = None
+    signal: Observation[SignalState] | None = None
+    timing: Observation[SignalTiming] | None = None
+    motion: MotionObservations = field(default_factory=MotionObservations)
+
+    @property
+    def context(self) -> DrivingContext | None:
+        return self.direction.value if self.direction is not None else None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class DilemmaParameters:
+    version: str
+    source: str
+    reaction_time_s: float
+    deceleration_mps2: float
+    time_margin_s: float
+    distance_margin_m: float
+
+    def __post_init__(self) -> None:
+        if not self.version.strip() or not self.source.strip():
+            raise ValueError("parameters require version and source")
+        values = (
+            self.reaction_time_s,
+            self.deceleration_mps2,
+            self.time_margin_s,
+            self.distance_margin_m,
+        )
+        if any(not isfinite(v) or v < 0 for v in values) or self.deceleration_mps2 == 0:
+            raise ValueError(
+                "parameters must be finite and nonnegative, deceleration > 0"
+            )
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ValidationPolicy:
+    """#63에서 정할 값은 호출 측이 주입한다. 내장 실차 기준값은 없다."""
+
+    max_age_ns: int
+    max_skew_ns: int
+    recovery_window_ns: int
+    require_arrival_time: bool
+    require_acceleration: bool
+
+    def __post_init__(self) -> None:
+        if any(
+            type(v) is not int or v < 0
+            for v in (self.max_age_ns, self.max_skew_ns, self.recovery_window_ns)
+        ):
+            raise ValueError("validation intervals must be nonnegative integer ns")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class DeliveryPolicy:
+    """None은 같은 신호 사건·알림 상태의 성공한 전달을 반복하지 않는 시험 설정."""
+
+    repeat_interval_ns: int | None
+
+    def __post_init__(self) -> None:
+        v = self.repeat_interval_ns
+        if v is not None and (type(v) is not int or v <= 0):
+            raise ValueError("repeat interval must be positive integer ns or None")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class DilemmaZoneInput:
+    """수치 필드는 검증한 판정 입력이며 observations는 원천 관측·출처의 근거다."""
+
+    session_id: str
+    observation_version: int
+    context: DrivingContext
+    yellow_event_id: str
+    evaluated_at: TimePoint
+    speed_mps: float
+    distance_m: float
+    arrival_time_s: float | None
+    acceleration_mps2: float | None
+    yellow_remaining_s: float
+    parameters: DilemmaParameters
+    observations: DrivingObservations
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class DilemmaZoneResult:
+    session_id: str
+    observation_version: int
+    context: DrivingContext
+    yellow_event_id: str
+    can_stop: bool | None
+    can_pass: bool | None
+    algorithm_version: str
+    configuration_version: str
+    issues: tuple[Issue, ...] = ()
+
+    def __post_init__(self) -> None:
+        judgement = classify_conditions(self.can_stop, self.can_pass)
+        if judgement == Judgement.UNDETERMINED and not self.issues:
+            raise ValueError("an undetermined result requires a reason")
+        if not self.algorithm_version.strip() or not self.configuration_version.strip():
+            raise ValueError("result requires algorithm and configuration versions")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Assessment:
+    observation_version: int
+    context: DrivingContext | None
+    yellow_event_id: str | None
+    evaluated_at: TimePoint
+    valid_until: TimePoint
+    judgement: Judgement
+    notification: NotificationIntent
+    issues: tuple[Issue, ...]
+    request: DilemmaZoneInput | None = None
+    result: DilemmaZoneResult | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class DeliveryReceipt:
+    delivery_key: str
+    semantic_key: str
+    viewmodel_version: int
+    assessment_version: int
+    processed_at: TimePoint
+    success: bool
+    issues: tuple[Issue, ...] = ()
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class DrivingStateViewModel:
+    session_id: str
+    version: int = 0
+    observation_version: int = 0
+    assessment_version: int = 0
+    observations: DrivingObservations = field(default_factory=DrivingObservations)
+    collected_at: TimePoint | None = None
+    collection_issues: tuple[Issue, ...] = ()
+    assessment: Assessment | None = None
+    notification_delivery: DeliveryReceipt | None = None
+    output_delivery: DeliveryReceipt | None = None
+    recording_issue: Issue | None = None
+
+    def current_assessment(self, now: TimePoint) -> Assessment | None:
+        a = self.assessment
+        if (
+            a is not None
+            and a.observation_version == self.observation_version
+            and a.evaluated_at.clock_id == now.clock_id == a.valid_until.clock_id
+            and a.evaluated_at.ns <= now.ns <= a.valid_until.ns
+        ):
+            return a
+        return None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class NotificationRequest:
+    delivery_key: str
+    semantic_key: str
+    requested_at: TimePoint
+    viewmodel_version: int
+    assessment_version: int
+    context: DrivingContext | None
+    judgement: Judgement
+    intent: NotificationIntent
+    issues: tuple[Issue, ...]
+    assessment: Assessment | None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OutputRequest:
+    requested_at: TimePoint
+    snapshot: DrivingStateViewModel
+    current_assessment: Assessment | None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class EvidenceRecord:
+    operation: Literal["collect", "evaluate", "notify", "output"]
+    recorded_at: TimePoint
+    snapshot: DrivingStateViewModel
+    issues: tuple[Issue, ...] = ()
+    assessment: Assessment | None = None

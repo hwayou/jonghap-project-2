@@ -1,0 +1,639 @@
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import FrozenInstanceError, replace
+
+from dilemma_zone.adapters.simulation import (
+    InjectedDecisionAlgorithm,
+    ManualClock,
+    MemoryEvidence,
+    MemoryNotifications,
+    MemoryOutput,
+    ReplayObservations,
+    synthetic_observations,
+)
+from dilemma_zone.application.collection import CollectDrivingStateService
+from dilemma_zone.application.delivery import (
+    DeliverNotificationService,
+    OutputDrivingStateService,
+)
+from dilemma_zone.application.evaluation import EvaluateDrivingStateService
+from dilemma_zone.application.models import (
+    DeliveryPolicy,
+    DilemmaParameters,
+    DilemmaZoneInput,
+    DilemmaZoneResult,
+    DrivingObservations,
+    Issue,
+    Movement,
+    Observation,
+    SignalColor,
+    TimePoint,
+    ValidationPolicy,
+)
+from dilemma_zone.application.viewmodel import ViewModelStore
+from dilemma_zone.domain.notification import NotificationPolicy
+from dilemma_zone.domain.values import (
+    Judgement,
+    NotificationIntent,
+    classify_conditions,
+)
+
+
+def present[T](value: T | None) -> T:
+    assert value is not None
+    return value
+
+
+class NotificationPolicyTests(unittest.TestCase):
+    def test_prd_four_combinations_and_unknown(self) -> None:
+        for stop, go, judgement, intent in (
+            (True, False, Judgement.STOP_ONLY, NotificationIntent.WARNING),
+            (False, True, Judgement.PASS_ONLY, NotificationIntent.CLEAR),
+            (True, True, Judgement.BOTH, NotificationIntent.CLEAR),
+            (False, False, Judgement.NEITHER, NotificationIntent.WARNING),
+            (None, None, Judgement.UNDETERMINED, NotificationIntent.UNDETERMINED),
+        ):
+            with self.subTest(stop=stop, go=go):
+                self.assertEqual(classify_conditions(stop, go), judgement)
+                self.assertEqual(NotificationPolicy().decide(judgement), intent)
+
+    def test_partial_result_does_not_silently_become_false(self) -> None:
+        with self.assertRaises(ValueError):
+            classify_conditions(None, False)
+
+
+class ApplicationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.clock = ManualClock(TimePoint(clock_id="test-clock", ns=2_000_000_000))
+        self.sources = ReplayObservations(synthetic_observations(self.clock.now()))
+        self.store = ViewModelStore("test-session")
+        self.evidence = MemoryEvidence()
+        self.notifications = MemoryNotifications()
+        self.display = MemoryOutput()
+        self.algorithm = InjectedDecisionAlgorithm(True, False)
+        self.validation = ValidationPolicy(
+            max_age_ns=5_000_000_000,
+            max_skew_ns=500_000_000,
+            recovery_window_ns=1_000_000_000,
+            require_arrival_time=True,
+            require_acceleration=False,
+        )
+        self.parameters = DilemmaParameters(
+            version="test-settings-v1",
+            source="synthetic test fixture",
+            reaction_time_s=1.0,
+            deceleration_mps2=3.0,
+            time_margin_s=0.2,
+            distance_margin_m=1.0,
+        )
+        self.collector = CollectDrivingStateService(
+            store=self.store,
+            clock=self.clock,
+            direction=self.sources,
+            speed=self.sources,
+            signal=self.sources,
+            motion=self.sources,
+            timing=self.sources,
+            evidence=self.evidence,
+        )
+        self.evaluator = EvaluateDrivingStateService(
+            store=self.store,
+            clock=self.clock,
+            algorithm=self.algorithm,
+            notification_policy=NotificationPolicy(),
+            validation=self.validation,
+            parameters=self.parameters,
+            evidence=self.evidence,
+        )
+        self.notifier = DeliverNotificationService(
+            store=self.store,
+            clock=self.clock,
+            notification=self.notifications,
+            policy=DeliveryPolicy(repeat_interval_ns=None),
+            evidence=self.evidence,
+        )
+        self.output = OutputDrivingStateService(
+            store=self.store,
+            clock=self.clock,
+            output=self.display,
+            evidence=self.evidence,
+        )
+
+    def evaluate(self) -> Judgement:
+        self.collector.collect()
+        return present(self.evaluator.evaluate().assessment).judgement
+
+    def codes(self) -> set[str]:
+        return {
+            issue.code for issue in present(self.store.snapshot().assessment).issues
+        }
+
+    def test_collection_does_not_evaluate_or_decide_notifications(self) -> None:
+        state = self.collector.collect()
+        self.assertEqual(self.algorithm.calls, [])
+        self.assertIsNone(state.assessment)
+        self.assertEqual(state.assessment_version, 0)
+        self.assertEqual(state.observations, self.sources.current)
+        self.assertEqual(self.sources.selected_contexts[-1], state.observations.context)
+
+    def test_all_four_conditions_pass_through_external_port_and_internal_policy(
+        self,
+    ) -> None:
+        """DZ-AT-01~04: 계산 결과와 알림 표를 구분해 검증한다."""
+        self.collector.collect()
+        for stop, go, expected, intent in (
+            (True, False, Judgement.STOP_ONLY, NotificationIntent.WARNING),
+            (False, True, Judgement.PASS_ONLY, NotificationIntent.CLEAR),
+            (True, True, Judgement.BOTH, NotificationIntent.CLEAR),
+            (False, False, Judgement.NEITHER, NotificationIntent.WARNING),
+        ):
+            with self.subTest(stop=stop, go=go):
+                self.algorithm.can_stop, self.algorithm.can_pass = stop, go
+                state = self.evaluator.evaluate()
+                assessment = present(state.assessment)
+                self.assertEqual(assessment.judgement, expected)
+                self.assertEqual(assessment.notification, intent)
+                self.assertTrue(present(self.notifier.deliver()).success)
+                self.assertEqual(self.notifications.requests[-1].intent, intent)
+                self.output.output()
+                self.assertEqual(
+                    present(self.display.requests[-1].current_assessment).judgement,
+                    expected,
+                )
+                request = self.algorithm.calls[-1]
+                self.assertEqual(request.observation_version, state.observation_version)
+                self.assertEqual(request.yellow_remaining_s, 9.0)
+                self.assertEqual(request.parameters, self.parameters)
+        self.assertEqual(len(self.algorithm.calls), 4)
+
+    def test_partial_collection_preserves_original_sample_time(self) -> None:
+        before = self.collector.collect()
+        self.clock.advance(100_000_000)
+        speed = present(synthetic_observations(self.clock.now()).speed)
+        self.sources.current = DrivingObservations(speed=speed)
+        after = self.collector.collect()
+        self.assertEqual(after.observation_version, before.observation_version + 1)
+        self.assertEqual(after.observations.speed, speed)
+        self.assertEqual(after.observations.signal, before.observations.signal)
+        self.assertEqual(after.observations.motion, before.observations.motion)
+
+    def test_explicit_missing_speed_is_not_zero_or_previous_speed(self) -> None:
+        self.evaluate()
+        self.sources.current = replace(
+            self.sources.current,
+            speed=replace(
+                present(self.sources.current.speed),
+                value=None,
+                issues=(Issue(code="not_estimated", detail="speed unavailable"),),
+            ),
+        )
+        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertIsNone(present(self.store.snapshot().observations.speed).value)
+        self.assertIn("not_estimated", self.codes())
+        self.assertEqual(len(self.algorithm.calls), 1)
+
+    def test_zero_speed_is_valid_and_reaches_algorithm(self) -> None:
+        self.sources.current = replace(
+            self.sources.current,
+            speed=replace(present(self.sources.current.speed), value=0.0),
+        )
+        self.assertEqual(self.evaluate(), Judgement.STOP_ONLY)
+        self.assertEqual(self.algorithm.calls[-1].speed_mps, 0.0)
+
+    def test_collection_failure_clears_failed_input_and_records_reason(self) -> None:
+        class FailingSpeed:
+            def read_speed(self) -> Observation[float] | None:
+                raise OSError("test sensor unavailable")
+
+        self.evaluate()
+        self.collector.speed = FailingSpeed()
+        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        state = self.store.snapshot()
+        self.assertIsNone(state.observations.speed)
+        self.assertIn("collection_failed", {i.code for i in state.collection_issues})
+
+    def test_invalid_numeric_inputs_do_not_reach_algorithm(self) -> None:
+        original = self.sources.current
+        speed = present(original.speed)
+        for value in (-1.0, float("nan"), float("inf")):
+            with self.subTest(value=value):
+                self.sources.current = replace(
+                    original, speed=replace(speed, value=value)
+                )
+                self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+                self.assertIn("invalid_value", self.codes())
+        self.assertEqual(self.algorithm.calls, [])
+
+    def test_optional_invalid_acceleration_is_omitted(self) -> None:
+        motion = self.sources.current.motion
+        acceleration = present(motion.acceleration)
+        at = replace(
+            self.clock.now(), ns=self.clock.now().ns - self.validation.max_skew_ns - 1
+        )
+        acceleration = replace(
+            acceleration,
+            value=float("nan"),
+            meta=replace(acceleration.meta, source_at=at, aligned_at=at),
+        )
+        self.sources.current = replace(
+            self.sources.current, motion=replace(motion, acceleration=acceleration)
+        )
+        self.assertEqual(self.evaluate(), Judgement.STOP_ONLY)
+        self.assertIsNone(self.algorithm.calls[-1].acceleration_mps2)
+
+    def test_vehicle_acceleration_does_not_require_stop_line_target(self) -> None:
+        motion = self.sources.current.motion
+        acceleration = present(motion.acceleration)
+        acceleration = replace(
+            acceleration, meta=replace(acceleration.meta, target_id=None)
+        )
+        self.sources.current = replace(
+            self.sources.current, motion=replace(motion, acceleration=acceleration)
+        )
+        self.assertEqual(self.evaluate(), Judgement.STOP_ONLY)
+        self.assertEqual(self.algorithm.calls[-1].acceleration_mps2, 0.0)
+
+    def test_wrong_vehicle_signal_is_excluded(self) -> None:
+        """DZ-AT-05."""
+        observation = present(self.sources.current.signal)
+        signal = replace(
+            present(observation.value), approach_id="other-vehicle-approach"
+        )
+        self.sources.current = replace(
+            self.sources.current, signal=replace(observation, value=signal)
+        )
+        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertIn("target_mismatch", self.codes())
+        self.assertEqual(self.algorithm.calls, [])
+
+    def test_unknown_direction_is_not_assumed_straight(self) -> None:
+        """DZ-AT-06."""
+        direction = present(self.sources.current.direction)
+        self.sources.current = replace(
+            self.sources.current,
+            direction=replace(
+                direction,
+                value=replace(present(direction.value), movement=Movement.UNKNOWN),
+            ),
+        )
+        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertIn("unknown_context", self.codes())
+        self.assertEqual(self.algorithm.calls, [])
+
+    def test_missing_distance_provides_reason(self) -> None:
+        """DZ-AT-07."""
+        self.sources.current = replace(
+            self.sources.current,
+            motion=replace(self.sources.current.motion, distance=None),
+        )
+        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertIn("missing_input", self.codes())
+        self.notifier.deliver()
+        self.assertEqual(
+            self.notifications.requests[-1].intent, NotificationIntent.UNDETERMINED
+        )
+        self.assertEqual(self.algorithm.calls, [])
+
+    def test_expiration_and_skew_boundaries(self) -> None:
+        """DZ-AT-08: 유효기간 경계는 포함, 초과는 제외한다."""
+        self.collector.collect()
+        self.clock.advance(self.validation.max_age_ns)
+        self.assertEqual(
+            present(self.evaluator.evaluate().assessment).judgement, Judgement.STOP_ONLY
+        )
+        self.clock.advance(1)
+        self.assertEqual(
+            present(self.evaluator.evaluate().assessment).judgement,
+            Judgement.UNDETERMINED,
+        )
+        self.assertIn("expired_input", self.codes())
+
+    def test_time_skew_prevents_algorithm_call(self) -> None:
+        speed = present(self.sources.current.speed)
+        at = replace(
+            self.clock.now(), ns=self.clock.now().ns - self.validation.max_skew_ns - 1
+        )
+        self.sources.current = replace(
+            self.sources.current,
+            speed=replace(speed, meta=replace(speed.meta, aligned_at=at, source_at=at)),
+        )
+        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertIn("time_skew", self.codes())
+        self.assertEqual(self.algorithm.calls, [])
+
+    def test_unmapped_clock_and_future_samples_are_rejected(self) -> None:
+        original = self.sources.current
+        speed = present(original.speed)
+        for at, code in (
+            (TimePoint(clock_id="another-clock", ns=2_000_000_000), "clock_mismatch"),
+            (replace(self.clock.now(), ns=self.clock.now().ns + 1), "future_input"),
+        ):
+            with self.subTest(code=code):
+                self.sources.current = replace(
+                    original,
+                    speed=replace(speed, meta=replace(speed.meta, aligned_at=at)),
+                )
+                self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+                self.assertIn(code, self.codes())
+
+    def test_out_of_order_sample_does_not_rewind_observations(self) -> None:
+        before = self.collector.collect()
+        old = present(before.observations.speed)
+        earlier = replace(old.meta.source_at, ns=old.meta.source_at.ns - 1)
+        self.sources.current = replace(
+            self.sources.current,
+            speed=replace(
+                old,
+                value=99.0,
+                meta=replace(old.meta, source_at=earlier, aligned_at=earlier),
+            ),
+        )
+        after = self.collector.collect()
+        self.assertEqual(after.observations.speed, old)
+        self.assertEqual(after.observation_version, before.observation_version)
+        self.assertIn("out_of_order", {issue.code for issue in after.collection_issues})
+
+    def test_foreign_session_input_is_rejected(self) -> None:
+        speed = present(self.sources.current.speed)
+        self.sources.current = replace(
+            self.sources.current,
+            speed=replace(speed, meta=replace(speed.meta, session_id="other-session")),
+        )
+        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertIsNone(self.store.snapshot().observations.speed)
+
+    def test_repeated_observations_do_not_repeat_successful_warning(self) -> None:
+        """DZ-AT-09."""
+        self.evaluate()
+        self.notifier.deliver()
+        before = self.store.snapshot()
+        self.evaluate()
+        self.assertIsNone(self.notifier.deliver())
+        self.assertEqual(
+            self.store.snapshot().observation_version, before.observation_version
+        )
+        self.assertGreater(
+            self.store.snapshot().assessment_version, before.assessment_version
+        )
+        self.assertEqual(len(self.notifications.delivered), 1)
+
+    def test_repeated_warning_uses_injected_interval(self) -> None:
+        self.notifier.policy = DeliveryPolicy(repeat_interval_ns=100_000_000)
+        self.evaluate()
+        self.notifier.deliver()
+        self.clock.advance(99_999_999)
+        self.assertIsNone(self.notifier.deliver())
+        self.clock.advance(1)
+        self.assertTrue(present(self.notifier.deliver()).success)
+        self.assertEqual(len(self.notifications.delivered), 2)
+
+    def test_warning_state_changes_are_delivered(self) -> None:
+        self.evaluate()
+        self.notifier.deliver()
+        self.algorithm.can_stop, self.algorithm.can_pass = False, True
+        self.evaluator.evaluate()
+        self.notifier.deliver()
+        self.assertEqual(
+            [r.intent for r in self.notifications.requests],
+            [NotificationIntent.WARNING, NotificationIntent.CLEAR],
+        )
+
+    def test_recovery_within_injected_window(self) -> None:
+        """DZ-AT-10."""
+        original = self.sources.current
+        self.sources.current = replace(
+            original, motion=replace(original.motion, distance=None)
+        )
+        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.clock.advance(self.validation.recovery_window_ns)
+        self.sources.current = original
+        self.assertEqual(self.evaluate(), Judgement.STOP_ONLY)
+
+    def test_recovery_beyond_injected_window_stays_undetermined(self) -> None:
+        original = self.sources.current
+        self.sources.current = replace(
+            original, motion=replace(original.motion, distance=None)
+        )
+        self.evaluate()
+        self.clock.advance(self.validation.recovery_window_ns + 1)
+        self.sources.current = original
+        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertIn("recovery_window_exceeded", self.codes())
+
+    def test_new_approach_invalidates_previous_assessment(self) -> None:
+        """DZ-AT-11."""
+        self.evaluate()
+        self.notifier.deliver()
+        direction = present(self.sources.current.direction)
+        self.sources.current = replace(
+            self.sources.current,
+            direction=replace(
+                direction,
+                value=replace(present(direction.value), approach_id="next-approach"),
+            ),
+        )
+        self.collector.collect()
+        self.output.output()
+        self.assertIsNone(self.display.requests[-1].current_assessment)
+        self.notifier.deliver()
+        self.assertEqual(
+            self.notifications.requests[-1].intent, NotificationIntent.UNDETERMINED
+        )
+        self.assertEqual(
+            present(self.evaluator.evaluate().assessment).judgement,
+            Judgement.UNDETERMINED,
+        )
+        self.assertIn("target_mismatch", self.codes())
+
+    def test_red_transition_clears_previous_warning(self) -> None:
+        self.evaluate()
+        self.notifier.deliver()
+        signal = present(self.sources.current.signal)
+        self.sources.current = replace(
+            self.sources.current,
+            signal=replace(
+                signal, value=replace(present(signal.value), color=SignalColor.RED)
+            ),
+        )
+        self.assertEqual(self.evaluate(), Judgement.OUT_OF_SCOPE)
+        self.notifier.deliver()
+        self.assertEqual(
+            self.notifications.requests[-1].intent, NotificationIntent.CLEAR
+        )
+
+    def test_new_complete_approach_can_warn_again(self) -> None:
+        self.evaluate()
+        self.notifier.deliver()
+        original = self.sources.current
+        direction = present(original.direction)
+        context = replace(
+            present(direction.value),
+            approach_id="new-approach",
+            signal_id="new-signal",
+            stop_line_id="new-line",
+        )
+        signal = present(original.signal)
+        timing = present(original.timing)
+        distance = present(original.motion.distance)
+        arrival = present(original.motion.arrival_time)
+        self.sources.current = replace(
+            original,
+            direction=replace(direction, value=context),
+            signal=replace(
+                signal,
+                value=replace(
+                    present(signal.value),
+                    approach_id="new-approach",
+                    signal_id="new-signal",
+                    yellow_event_id="new-yellow-event",
+                ),
+                meta=replace(signal.meta, target_id="new-signal"),
+            ),
+            timing=replace(
+                timing,
+                value=replace(present(timing.value), signal_id="new-signal"),
+                meta=replace(timing.meta, target_id="new-signal"),
+            ),
+            motion=replace(
+                original.motion,
+                distance=replace(
+                    distance, meta=replace(distance.meta, target_id="new-line")
+                ),
+                arrival_time=replace(
+                    arrival, meta=replace(arrival.meta, target_id="new-line")
+                ),
+            ),
+        )
+        self.assertEqual(self.evaluate(), Judgement.STOP_ONLY)
+        self.assertTrue(present(self.notifier.deliver()).success)
+        self.assertEqual(len(self.notifications.delivered), 2)
+        self.assertEqual(self.notifications.requests[-1].context, context)
+
+    def test_initial_yellow_without_confirmed_transition_is_undetermined(self) -> None:
+        signal = present(self.sources.current.signal)
+        self.sources.current = replace(
+            self.sources.current,
+            signal=replace(
+                signal, value=replace(present(signal.value), yellow_started_at=None)
+            ),
+        )
+        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertIn("unconfirmed_yellow_start", self.codes())
+
+    def test_input_stream_stop_is_detected_without_collection(self) -> None:
+        self.evaluate()
+        self.clock.advance(self.validation.max_age_ns + 1)
+        self.assertEqual(
+            present(self.evaluator.evaluate().assessment).judgement,
+            Judgement.UNDETERMINED,
+        )
+        self.assertIn("expired_input", self.codes())
+        self.notifier.deliver()
+        self.assertEqual(
+            self.notifications.requests[-1].intent, NotificationIntent.UNDETERMINED
+        )
+
+    def test_algorithm_exception_does_not_become_false_conditions(self) -> None:
+        def fail(request: DilemmaZoneInput) -> None:
+            raise OSError("test algorithm failed")
+
+        self.algorithm.on_evaluate = fail
+        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertIn("algorithm_failed", self.codes())
+
+    def test_algorithm_unknown_result_keeps_its_reason(self) -> None:
+        self.algorithm.can_stop, self.algorithm.can_pass = None, None
+        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertIn("injected_unknown", self.codes())
+
+    def test_algorithm_result_must_match_requested_version(self) -> None:
+        class WrongVersion(InjectedDecisionAlgorithm):
+            def evaluate(self, request: DilemmaZoneInput) -> DilemmaZoneResult:
+                return replace(
+                    super().evaluate(request),
+                    observation_version=request.observation_version + 1,
+                )
+
+        self.evaluator.algorithm = WrongVersion(True, False)
+        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertIn("algorithm_failed", self.codes())
+
+    def test_collection_during_algorithm_does_not_publish_old_result_as_current(
+        self,
+    ) -> None:
+        self.collector.collect()
+
+        def collect_new(request: DilemmaZoneInput) -> None:
+            speed = present(self.sources.current.speed)
+            self.sources.current = replace(
+                self.sources.current, speed=replace(speed, value=12.0)
+            )
+            self.collector.collect()
+
+        self.algorithm.on_evaluate = collect_new
+        state = self.evaluator.evaluate()
+        self.assertIsNone(state.assessment)
+        record = self.evidence.records[-1]
+        self.assertIn("superseded_evaluation", {i.code for i in record.issues})
+        self.assertLess(
+            present(record.assessment).observation_version, state.observation_version
+        )
+
+    def test_notification_failure_retries_with_same_idempotency_key(self) -> None:
+        self.evaluate()
+        assessment = self.store.snapshot().assessment
+        self.notifications.failures_remaining = 1
+        first = present(self.notifier.deliver())
+        self.assertFalse(first.success)
+        second = present(self.notifier.deliver())
+        self.assertTrue(second.success)
+        self.assertEqual(first.delivery_key, second.delivery_key)
+        self.assertEqual(self.store.snapshot().assessment, assessment)
+        self.assertIsNone(self.notifier.deliver())
+
+    def test_concurrent_notification_calls_only_deliver_once(self) -> None:
+        self.evaluate()
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(lambda _: self.notifier.deliver(), range(8)))
+        self.assertEqual(sum(r is not None for r in results), 1)
+        self.assertEqual(len(self.notifications.delivered), 1)
+
+    def test_output_failure_is_separate_from_judgement_and_visible_next_time(
+        self,
+    ) -> None:
+        self.evaluate()
+        before = self.store.snapshot().assessment
+        self.display.fail = True
+        self.assertFalse(self.output.output().success)
+        self.assertEqual(self.store.snapshot().assessment, before)
+        self.display.fail = False
+        self.assertTrue(self.output.output().success)
+        self.assertFalse(
+            present(self.display.requests[-1].snapshot.output_delivery).success
+        )
+        self.assertEqual(present(self.display.requests[-1].current_assessment), before)
+
+    def test_recording_failure_is_observable_and_does_not_prevent_notification(
+        self,
+    ) -> None:
+        self.evidence.fail = True
+        self.evaluate()
+        self.assertEqual(
+            present(self.store.snapshot().recording_issue).code, "recording_failed"
+        )
+        self.assertTrue(present(self.notifier.deliver()).success)
+        self.evidence.fail = False
+        self.output.output()
+        self.assertIsNone(self.store.snapshot().recording_issue)
+
+    def test_snapshots_are_immutable_and_do_not_change_after_publication(self) -> None:
+        snapshot = self.collector.collect()
+        with self.assertRaises(FrozenInstanceError):
+            snapshot.__setattr__("observation_version", 100)
+        self.evaluator.evaluate()
+        self.assertIsNone(snapshot.assessment)
+        self.assertIsNotNone(self.store.snapshot().assessment)
+
+
+if __name__ == "__main__":
+    unittest.main()

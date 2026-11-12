@@ -4,6 +4,7 @@
 - 작업: [#63 판정·상태·알림 계약](https://github.com/hwayou/jonghap-project-2/issues/63)
 - 기준: [PRD 002](https://github.com/hwayou/jonghap-project-2/discussions/47)
 - 연결: [#49 입력 계약](https://github.com/hwayou/jonghap-project-2/issues/49), [DTO 초안 PR #80](https://github.com/hwayou/jonghap-project-2/pull/80)
+- 초기 구현: [앱 코어 실행·검증·후속 작업](../README.md#앱-코어)
 
 ## 목차
 
