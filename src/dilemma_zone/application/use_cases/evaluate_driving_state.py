@@ -55,12 +55,25 @@ class EvaluateDrivingStateService(EvaluateDrivingStatePort):
     def _calculate(self, state: DrivingState, now: TimePoint) -> Assessment:
         validator = ObservationValidator(self.validation)
         observations = state.observations
-        issues: list[Issue] = []
+        issues: list[Issue] = list(state.perception.issues)
         times: list[TimePoint] = []
+        for model_result in state.perception.results:
+            at = model_result.input_at
+            name = f"model_input: {model_result.model_id}"
+            if at.clock_id != now.clock_id:
+                issues.append(Issue(code="clock_mismatch", detail=name))
+            elif at.ns > now.ns:
+                issues.append(Issue(code="future_input", detail=name))
+            elif now.ns - at.ns > self.validation.max_age_ns:
+                issues.append(Issue(code="expired_input", detail=name))
+            else:
+                times.append(at)
         context = validator.read(
             "direction", observations.direction, state, now, issues, times
         )
-        signal = validator.read("signal", observations.signal, state, now, issues, times)
+        signal = validator.read(
+            "signal", observations.signal, state, now, issues, times
+        )
         event_id = signal.yellow_event_id if signal is not None else None
         valid_until_ns = now.ns + self.validation.max_age_ns
 
@@ -119,7 +132,9 @@ class EvaluateDrivingStateService(EvaluateDrivingStatePort):
             )
             return finish(Judgement.UNDETERMINED)
 
-        timing = validator.read("timing", observations.timing, state, now, issues, times)
+        timing = validator.read(
+            "timing", observations.timing, state, now, issues, times
+        )
         speed = validator.scalar("speed", observations.speed, state, now, issues, times)
         distance = validator.scalar(
             "distance", observations.motion.distance, state, now, issues, times
@@ -228,6 +243,7 @@ class EvaluateDrivingStateService(EvaluateDrivingStatePort):
             yellow_remaining_s=remaining_ns / 1_000_000_000,
             parameters=self.parameters,
             observations=observations,
+            model_results=state.perception.results,
         )
         try:
             result = self.algorithm.evaluate(request)

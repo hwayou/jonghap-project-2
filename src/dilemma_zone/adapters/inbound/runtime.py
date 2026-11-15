@@ -1,9 +1,11 @@
-"""인바운드 포트로 수집·판정·알림·출력을 순서대로 실행하는 구동 어댑터."""
+"""수집·추론의 독립 진입점과 전체 흐름의 순차 데모를 제공하는 구동 어댑터."""
 
+from dilemma_zone.application.contracts import DrivingState
 from dilemma_zone.application.ports.inbound import (
-    CollectDrivingStatePort,
+    CollectHardwarePort,
     DeliverNotificationPort,
     EvaluateDrivingStatePort,
+    InferModelsPort,
     OutputDrivingStatePort,
 )
 
@@ -14,18 +16,29 @@ class DrivingRuntime:
     def __init__(
         self,
         *,
-        collector: CollectDrivingStatePort,
+        collector: CollectHardwarePort,
+        inferencer: InferModelsPort,
         evaluator: EvaluateDrivingStatePort,
         notifier: DeliverNotificationPort,
         output: OutputDrivingStatePort,
     ) -> None:
         self.collector = collector
+        self.inferencer = inferencer
         self.evaluator = evaluator
         self.notifier = notifier
         self.output = output
 
+    def collect_hardware(self) -> DrivingState:
+        """Schedule independently from model execution in the actual runtime."""
+        return self.collector.collect()
+
+    def infer_models(self) -> DrivingState:
+        return self.inferencer.infer()
+
     def run_once(self) -> None:
-        self.collector.collect()
+        """Deterministic demo cycle; actual scheduling uses the separate entry points."""
+        self.collect_hardware()
+        self.infer_models()
         self.evaluator.evaluate()
         self.notifier.deliver()
         self.output.output()

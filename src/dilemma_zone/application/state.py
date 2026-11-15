@@ -6,10 +6,15 @@ from threading import RLock
 from .contracts import (
     Assessment,
     DeliveryReceipt,
-    DrivingObservations,
     DrivingState,
     EvidenceRecord,
+    HardwareState,
+    ImuSample,
     Issue,
+    ModelResult,
+    Observation,
+    PerceptionObservations,
+    PerceptionState,
     TimePoint,
 )
 from .ports.outbound import EvidencePort
@@ -24,6 +29,7 @@ class DrivingStateStore:
         self._state = DrivingState(session_id=session_id)
         self._lock = RLock()
         self.collection_lock = RLock()
+        self.inference_lock = RLock()
         self.evaluation_lock = RLock()
         self.notification_lock = RLock()
         self.output_lock = RLock()
@@ -32,24 +38,73 @@ class DrivingStateStore:
         with self._lock:
             return self._state
 
-    def publish_observations(
+    def _publish(self, state: DrivingState) -> DrivingState:
+        previous = self._state
+        changed = (
+            state.observations != previous.observations
+            or state.perception.input_sequence != previous.perception.input_sequence
+            or state.perception.issues != previous.perception.issues
+        )
+        self._state = replace(
+            state,
+            version=previous.version + 1,
+            observation_version=previous.observation_version + int(changed),
+        )
+        return self._state
+
+    def publish_hardware(
         self,
-        observations: DrivingObservations,
+        speed: Observation[float] | None,
+        latest_imu: ImuSample | None,
         at: TimePoint,
         issues: tuple[Issue, ...],
     ) -> DrivingState:
         with self._lock:
             s = self._state
-            changed = observations != s.observations
-            self._state = replace(
-                s,
-                version=s.version + 1,
-                observation_version=s.observation_version + int(changed),
-                observations=observations,
-                collected_at=at,
-                collection_issues=issues,
+            changed = (speed, latest_imu, issues) != (
+                s.hardware.speed,
+                s.hardware.latest_imu,
+                s.hardware.issues,
             )
-            return self._state
+            return self._publish(
+                replace(
+                    s,
+                    hardware=HardwareState(
+                        speed=speed,
+                        latest_imu=latest_imu,
+                        version=s.hardware.version + int(changed),
+                        updated_at=at,
+                        issues=issues,
+                    ),
+                )
+            )
+
+    def publish_perception(
+        self,
+        observations: PerceptionObservations,
+        results: tuple[ModelResult, ...],
+        input_sequence: int,
+        at: TimePoint,
+        issues: tuple[Issue, ...],
+    ) -> bool:
+        with self._lock:
+            s = self._state
+            if input_sequence <= s.perception.input_sequence:
+                return False
+            self._publish(
+                replace(
+                    s,
+                    perception=PerceptionState(
+                        observations=observations,
+                        results=results,
+                        input_sequence=input_sequence,
+                        version=s.perception.version + 1,
+                        updated_at=at,
+                        issues=issues,
+                    ),
+                )
+            )
+            return True
 
     def publish_assessment(self, assessment: Assessment) -> bool:
         with self._lock:

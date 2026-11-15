@@ -1,0 +1,377 @@
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import FrozenInstanceError, replace
+from threading import Event
+
+from dilemma_zone.adapters.simulation import (
+    InjectedModel,
+    ManualClock,
+    MemoryEvidence,
+    ReplayObservations,
+    SyntheticSensorInputs,
+    injected_models,
+    synthetic_observations,
+)
+from dilemma_zone.application.contracts import (
+    ImageFrame,
+    ImuSample,
+    ModelInput,
+    ModelResult,
+    ObservationMeta,
+    PerceptionObservations,
+    SensorInputs,
+    SignalColor,
+    TimePoint,
+    Vector3,
+)
+from dilemma_zone.application.input_buffer import InputBuffer
+from dilemma_zone.application.state import DrivingStateStore
+from dilemma_zone.application.use_cases.collect_hardware import CollectHardwareService
+from dilemma_zone.application.use_cases.infer_models import InferModelsService
+
+
+def present[T](value: T | None) -> T:
+    assert value is not None
+    return value
+
+
+def meta(name: str, ns: int) -> ObservationMeta:
+    at = TimePoint(clock_id="clock", ns=ns)
+    return ObservationMeta(
+        session_id="session",
+        record_id=name,
+        provider_id="test-sensor",
+        source_at=at,
+        aligned_at=at,
+        received_at=at,
+        origin="synthetic",
+    )
+
+
+def frame(sequence: int, ns: int) -> ImageFrame:
+    return ImageFrame(
+        meta=meta(f"frame-{sequence}", ns), data=b"frame", encoding="test"
+    )
+
+
+def imu(sequence: int, ns: int) -> ImuSample:
+    return ImuSample(
+        meta=meta(f"imu-{sequence}", ns),
+        acceleration_mps2=Vector3(x=1.0, y=2.0, z=3.0),
+        angular_velocity_rad_s=Vector3(x=0.1, y=0.2, z=0.3),
+    )
+
+
+def buffer(*, max_frames: int = 4, max_imu: int = 8, active: int = 2) -> InputBuffer:
+    return InputBuffer(
+        session_id="session",
+        clock_id="clock",
+        model_ids=("one", "two"),
+        max_frames=max_frames,
+        max_imu_samples=max_imu,
+        max_in_flight=active,
+        imu_window_ns=10,
+    )
+
+
+class InputBufferTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.now = TimePoint(clock_id="clock", ns=1000)
+
+    def test_each_model_must_finish_and_duplicate_completion_is_rejected(self) -> None:
+        b = buffer()
+        b.append(
+            SensorInputs(frames=(frame(1, 100),), imu_samples=(imu(1, 100),)), self.now
+        )
+        request = present(b.acquire())
+        b.complete("one", request.sequence)
+        self.assertEqual(b.snapshot().frame_sequences, (1,))
+        with self.assertRaises(ValueError):
+            b.complete("one", request.sequence)
+        self.assertEqual(b.snapshot().frame_sequences, (1,))
+        b.complete("two", request.sequence)
+        self.assertEqual(b.snapshot().frame_sequences, ())
+
+    def test_later_completion_cannot_free_an_earlier_in_flight_frame(self) -> None:
+        b = buffer()
+        b.append(
+            SensorInputs(
+                frames=(frame(1, 100), frame(2, 110)),
+                imu_samples=(imu(1, 100), imu(2, 110)),
+            ),
+            self.now,
+        )
+        first, second = present(b.acquire()), present(b.acquire())
+        b.complete("one", second.sequence)
+        b.complete("two", second.sequence)
+        self.assertEqual(b.snapshot().frame_sequences, (1, 2))
+        self.assertEqual(dict(b.snapshot().released_through), {"one": 0, "two": 0})
+        b.complete("one", first.sequence)
+        self.assertEqual(b.snapshot().frame_sequences, (1, 2))
+        b.complete("two", first.sequence)
+        self.assertEqual(b.snapshot().frame_sequences, ())
+        self.assertEqual(dict(b.snapshot().released_through), {"one": 2, "two": 2})
+
+    def test_capacity_rejects_new_frames_without_evicting_active_inputs(self) -> None:
+        b = buffer(max_frames=2, active=1)
+        issues = b.append(
+            SensorInputs(
+                frames=(frame(1, 100), frame(2, 110), frame(3, 120)),
+                imu_samples=(imu(1, 100), imu(2, 110)),
+            ),
+            self.now,
+        )
+        self.assertEqual(len(issues), 1)
+        first = present(b.acquire())
+        self.assertIsNone(b.acquire())
+        self.assertEqual(b.snapshot().frame_sequences, (1, 2))
+        b.complete("one", first.sequence)
+        b.complete("two", first.sequence)
+        self.assertEqual(present(b.acquire()).sequence, 2)
+
+    def test_imu_window_excludes_older_samples_and_samples_after_the_frame(
+        self,
+    ) -> None:
+        b = buffer()
+        b.append(
+            SensorInputs(
+                frames=(frame(1, 100),),
+                imu_samples=(imu(1, 80), imu(2, 95), imu(3, 100), imu(4, 105)),
+            ),
+            self.now,
+        )
+        request = present(b.acquire())
+        self.assertEqual(
+            [s.meta.record_id for s in request.imu_samples], ["imu-2", "imu-3"]
+        )
+
+    def test_waits_for_imu_and_ignores_duplicate_input_batches(self) -> None:
+        b = buffer()
+        frames = SensorInputs(frames=(frame(1, 100),))
+        b.append(frames, self.now)
+        b.append(frames, self.now)
+        self.assertIsNone(b.acquire())
+        b.append(SensorInputs(imu_samples=(imu(1, 100),)), self.now)
+        self.assertEqual(b.snapshot().frame_sequences, (1,))
+        request = present(b.acquire())
+        for model_id in ("one", "two"):
+            b.complete(model_id, request.sequence)
+        b.append(frames, self.now)
+        self.assertIsNone(b.acquire())
+
+    def test_imu_history_is_bounded_even_without_camera_frames(self) -> None:
+        b = buffer(max_imu=2)
+        b.append(
+            SensorInputs(imu_samples=tuple(imu(i, i) for i in range(1, 6))), self.now
+        )
+        self.assertEqual(b.snapshot().imu_count, 2)
+        self.assertEqual(present(b.latest_imu()).meta.record_id, "imu-5")
+
+    def test_foreign_session_unmapped_clock_future_and_old_inputs_are_rejected(
+        self,
+    ) -> None:
+        for bad in (
+            replace(meta("bad", 110), session_id="foreign"),
+            replace(meta("bad", 110), aligned_at=TimePoint(clock_id="foreign", ns=110)),
+            meta("bad", self.now.ns + 1),
+            meta("bad", 99),
+        ):
+            with self.subTest(meta=bad):
+                b = buffer()
+                b.append(SensorInputs(frames=(frame(1, 100),)), self.now)
+                issues = b.append(
+                    SensorInputs(
+                        frames=(
+                            ImageFrame(
+                                meta=bad,
+                                data=b"bad",
+                                encoding="test",
+                            ),
+                        )
+                    ),
+                    self.now,
+                )
+                self.assertEqual(len(issues), 1)
+                self.assertEqual(b.snapshot().frame_sequences, (1,))
+
+    def test_shared_frame_is_immutable(self) -> None:
+        f = frame(1, 100)
+        with self.assertRaises(FrozenInstanceError):
+            f.__setattr__("data", b"changed")
+
+    def test_imu_capacity_does_not_evict_inputs_needed_by_an_active_model(self) -> None:
+        b = buffer(max_imu=1)
+        original = imu(1, 100)
+        b.append(
+            SensorInputs(frames=(frame(1, 100),), imu_samples=(original,)), self.now
+        )
+        request = present(b.acquire())
+        issues = b.append(SensorInputs(imu_samples=(imu(2, 105),)), self.now)
+        self.assertEqual(len(issues), 1)
+        self.assertIs(present(b.latest_imu()), original)
+        self.assertEqual(request.imu_samples, (original,))
+
+
+class InputPipelineTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.clock = ManualClock(TimePoint(clock_id="test-clock", ns=2_000_000_000))
+        self.sources = ReplayObservations(synthetic_observations(self.clock.now()))
+        self.inputs = SyntheticSensorInputs(self.clock, "test-session")
+        self.models = injected_models(self.sources)
+        self.store = DrivingStateStore("test-session")
+        self.evidence = MemoryEvidence()
+        self.buffer = InputBuffer(
+            session_id="test-session",
+            clock_id="test-clock",
+            model_ids=tuple(self.models),
+            max_frames=4,
+            max_imu_samples=32,
+            max_in_flight=2,
+            imu_window_ns=100_000_000,
+        )
+        self.collector = CollectHardwareService(
+            store=self.store,
+            buffer=self.buffer,
+            clock=self.clock,
+            inputs=self.inputs,
+            speed=self.sources,
+            evidence=self.evidence,
+        )
+        self.inferencer = InferModelsService(
+            store=self.store,
+            buffer=self.buffer,
+            clock=self.clock,
+            models=self.models,
+            evidence=self.evidence,
+        )
+
+    def test_acquisition_only_updates_hardware_and_never_calls_a_model(self) -> None:
+        previous = self.store.snapshot()
+        state = self.collector.collect()
+        self.assertIs(state.perception, previous.perception)
+        self.assertEqual(state.hardware.speed, self.sources.current.speed)
+        self.assertIsNotNone(state.hardware.latest_imu)
+        self.assertTrue(all(not m.calls for m in self.models.values()))
+        self.assertEqual(self.buffer.snapshot().frame_sequences, (1,))
+
+    def test_both_models_receive_the_same_input_and_do_not_overwrite_hardware(
+        self,
+    ) -> None:
+        hardware = self.collector.collect().hardware
+        state = self.inferencer.infer()
+        one, two = (self.models[name].calls[-1] for name in ("model-1", "model-2"))
+        self.assertIs(one, two)
+        self.assertIs(one.frame, two.frame)
+        self.assertEqual(len(state.perception.results), 2)
+        self.assertIs(state.hardware, hardware)
+        self.assertNotIn("synthetic-frame", repr(state))
+        self.assertEqual(self.buffer.snapshot().frame_sequences, ())
+
+    def test_no_new_input_does_not_call_models_or_republish_state(self) -> None:
+        before = self.store.snapshot()
+        self.assertIs(self.inferencer.infer(), before)
+        self.assertEqual(self.evidence.records, [])
+
+    def test_raw_input_changes_do_not_invalidate_unchanged_assessment_inputs(
+        self,
+    ) -> None:
+        self.collector.collect()
+        before = self.inferencer.infer()
+        self.clock.advance(1)
+        after = self.collector.collect()
+        self.assertIs(after.perception, before.perception)
+        self.assertGreater(after.hardware.version, before.hardware.version)
+        self.assertEqual(after.observation_version, before.observation_version)
+
+    def test_collection_continues_while_model_execution_is_blocked(self) -> None:
+        entered, release = Event(), Event()
+
+        def block(request: ModelInput) -> None:
+            entered.set()
+            if not release.wait(3):
+                raise TimeoutError("test model was not released")
+
+        self.models["model-1"].on_infer = block
+        self.collector.collect()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            running = pool.submit(self.inferencer.infer)
+            try:
+                self.assertTrue(entered.wait(1))
+                speed = present(self.sources.current.speed)
+                self.sources.current = replace(
+                    self.sources.current, speed=replace(speed, value=12.0)
+                )
+                hardware = (
+                    pool.submit(self.collector.collect).result(timeout=1).hardware
+                )
+                self.assertEqual(present(hardware.speed).value, 12.0)
+                self.assertEqual(self.buffer.snapshot().frame_sequences, (1, 2))
+            finally:
+                release.set()
+            result = running.result(timeout=1)
+        self.assertIs(result.hardware, hardware)
+        self.assertEqual(present(result.hardware.speed).value, 12.0)
+        self.assertEqual(self.buffer.snapshot().frame_sequences, (2,))
+
+    def test_full_frame_buffer_does_not_prevent_speed_updates(self) -> None:
+        for _ in range(self.buffer.max_frames):
+            self.collector.collect()
+        before = self.buffer.snapshot().frame_sequences
+        speed = present(self.sources.current.speed)
+        self.sources.current = replace(
+            self.sources.current, speed=replace(speed, value=12.0)
+        )
+        state = self.collector.collect()
+        self.assertEqual(present(state.hardware.speed).value, 12.0)
+        self.assertEqual(self.buffer.snapshot().frame_sequences, before)
+        self.assertIn("input_buffer_rejected", {i.code for i in state.hardware.issues})
+
+    def test_wrong_frame_result_is_rejected_and_other_model_still_runs(self) -> None:
+        class WrongFrame(InjectedModel):
+            def infer(self, request: ModelInput) -> ModelResult:
+                return replace(super().infer(request), frame_id="another-frame")
+
+        self.inferencer.models["model-1"] = WrongFrame(
+            "model-1", PerceptionObservations
+        )
+        self.collector.collect()
+        result = self.inferencer.infer()
+        self.assertIn("model_failed", {i.code for i in result.perception.issues})
+        self.assertEqual(len(self.models["model-2"].calls), 1)
+        self.assertEqual(self.buffer.snapshot().frame_sequences, ())
+
+    def test_conflicting_model_observations_are_not_selected_arbitrarily(self) -> None:
+        signal = present(self.sources.current.signal)
+        conflicting = replace(
+            signal, value=replace(present(signal.value), color=SignalColor.RED)
+        )
+        self.models["model-2"].observations = lambda: PerceptionObservations(
+            signal=conflicting
+        )
+        self.collector.collect()
+        result = self.inferencer.infer()
+        self.assertIsNone(result.perception.observations.signal)
+        self.assertIn(
+            "model_observation_conflict", {i.code for i in result.perception.issues}
+        )
+
+    def test_old_model_publication_cannot_replace_newer_results(self) -> None:
+        latest = PerceptionObservations(signal=self.sources.current.signal)
+        self.assertTrue(
+            self.store.publish_perception(latest, (), 2, self.clock.now(), ())
+        )
+        before = self.store.snapshot()
+        self.assertFalse(
+            self.store.publish_perception(
+                PerceptionObservations(),
+                (),
+                1,
+                self.clock.now(),
+                (),
+            )
+        )
+        self.assertIs(self.store.snapshot(), before)
+
+
+if __name__ == "__main__":
+    unittest.main()

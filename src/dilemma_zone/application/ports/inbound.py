@@ -8,16 +8,16 @@ from dilemma_zone.application.contracts import (
 )
 
 
-class CollectDrivingStatePort(Protocol):
-    """UC-01: 외부 주행정보를 모아 주행상태의 관측 영역을 갱신한다.
-
-    수집 타이머·관측 갱신 감지 어댑터가 호출하고 CollectDrivingStateService가
-    구현한다. 관측 조회 아웃바운드 포트로 값을 읽어 부분 갱신한 뒤 최신
-    DrivingState를 반환한다. 판정 알고리즘·알림 정책에는 의존하지 않는다.
-    수집 완료 후 UC-02를 실행하는 순서는 런타임이 조율한다.
-    """
+class CollectHardwarePort(Protocol):
+    """UC-01A: acquire inputs into the buffer and update hardware observations only."""
 
     def collect(self) -> DrivingState: ...
+
+
+class InferModelsPort(Protocol):
+    """UC-01B: run models on a shared input and update perception observations only."""
+
+    def infer(self) -> DrivingState: ...
 
 
 class EvaluateDrivingStatePort(Protocol):

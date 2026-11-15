@@ -10,6 +10,8 @@ from dilemma_zone.adapters.simulation import (
     MemoryNotifications,
     MemoryOutput,
     ReplayObservations,
+    SyntheticSensorInputs,
+    injected_models,
     synthetic_observations,
 )
 from dilemma_zone.application.contracts import (
@@ -18,16 +20,16 @@ from dilemma_zone.application.contracts import (
     TimePoint,
     ValidationPolicy,
 )
+from dilemma_zone.application.input_buffer import InputBuffer
 from dilemma_zone.application.state import DrivingStateStore
-from dilemma_zone.application.use_cases.collect_driving_state import (
-    CollectDrivingStateService,
-)
+from dilemma_zone.application.use_cases.collect_hardware import CollectHardwareService
 from dilemma_zone.application.use_cases.deliver_notification import (
     DeliverNotificationService,
 )
 from dilemma_zone.application.use_cases.evaluate_driving_state import (
     EvaluateDrivingStateService,
 )
+from dilemma_zone.application.use_cases.infer_models import InferModelsService
 from dilemma_zone.application.use_cases.output_driving_state import (
     OutputDrivingStateService,
 )
@@ -42,14 +44,29 @@ def main() -> None:
     notifications = MemoryNotifications()
     display = MemoryOutput()
     algorithm = InjectedDecisionAlgorithm(True, False)
-    collector = CollectDrivingStateService(
+    models = injected_models(sources)
+    buffer = InputBuffer(
+        session_id="test-session",
+        clock_id=clock.now().clock_id,
+        model_ids=tuple(models),
+        max_frames=8,
+        max_imu_samples=64,
+        max_in_flight=2,
+        imu_window_ns=100_000_000,
+    )
+    collector = CollectHardwareService(
         store=store,
+        buffer=buffer,
         clock=clock,
-        direction=sources,
+        inputs=SyntheticSensorInputs(clock, "test-session"),
         speed=sources,
-        signal=sources,
-        motion=sources,
-        timing=sources,
+        evidence=evidence,
+    )
+    inferencer = InferModelsService(
+        store=store,
+        buffer=buffer,
+        clock=clock,
+        models=models,
         evidence=evidence,
     )
     evaluator = EvaluateDrivingStateService(
@@ -85,7 +102,11 @@ def main() -> None:
         store=store, clock=clock, output=display, evidence=evidence
     )
     runtime = DrivingRuntime(
-        collector=collector, evaluator=evaluator, notifier=notifier, output=output
+        collector=collector,
+        inferencer=inferencer,
+        evaluator=evaluator,
+        notifier=notifier,
+        output=output,
     )
     for can_stop, can_pass in (
         (True, False),

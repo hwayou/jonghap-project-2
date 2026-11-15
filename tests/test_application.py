@@ -10,6 +10,8 @@ from dilemma_zone.adapters.simulation import (
     MemoryNotifications,
     MemoryOutput,
     ReplayObservations,
+    SyntheticSensorInputs,
+    injected_models,
     synthetic_observations,
 )
 from dilemma_zone.application.contracts import (
@@ -18,23 +20,26 @@ from dilemma_zone.application.contracts import (
     DilemmaZoneInput,
     DilemmaZoneResult,
     DrivingObservations,
+    DrivingState,
     Issue,
+    ModelInput,
     Movement,
     Observation,
+    SensorInputs,
     SignalColor,
     TimePoint,
     ValidationPolicy,
 )
+from dilemma_zone.application.input_buffer import InputBuffer
 from dilemma_zone.application.state import DrivingStateStore
-from dilemma_zone.application.use_cases.collect_driving_state import (
-    CollectDrivingStateService,
-)
+from dilemma_zone.application.use_cases.collect_hardware import CollectHardwareService
 from dilemma_zone.application.use_cases.deliver_notification import (
     DeliverNotificationService,
 )
 from dilemma_zone.application.use_cases.evaluate_driving_state import (
     EvaluateDrivingStateService,
 )
+from dilemma_zone.application.use_cases.infer_models import InferModelsService
 from dilemma_zone.application.use_cases.output_driving_state import (
     OutputDrivingStateService,
 )
@@ -93,14 +98,40 @@ class ApplicationTests(unittest.TestCase):
             time_margin_s=0.2,
             distance_margin_m=1.0,
         )
-        self.collector = CollectDrivingStateService(
+        self.models = injected_models(self.sources)
+        self.inputs = SyntheticSensorInputs(self.clock, "test-session")
+
+        def captured_at() -> TimePoint:
+            sample = self.sources.current.signal or self.sources.current.direction
+            return (
+                (sample.meta.aligned_at or sample.meta.source_at)
+                if sample
+                else self.clock.now()
+            )
+
+        self.inputs.captured_at = captured_at
+        self.buffer = InputBuffer(
+            session_id="test-session",
+            clock_id=self.clock.now().clock_id,
+            model_ids=tuple(self.models),
+            max_frames=8,
+            max_imu_samples=64,
+            max_in_flight=2,
+            imu_window_ns=100_000_000,
+        )
+        self.collector = CollectHardwareService(
             store=self.store,
+            buffer=self.buffer,
             clock=self.clock,
-            direction=self.sources,
+            inputs=self.inputs,
             speed=self.sources,
-            signal=self.sources,
-            motion=self.sources,
-            timing=self.sources,
+            evidence=self.evidence,
+        )
+        self.inferencer = InferModelsService(
+            store=self.store,
+            buffer=self.buffer,
+            clock=self.clock,
+            models=self.models,
             evidence=self.evidence,
         )
         self.evaluator = EvaluateDrivingStateService(
@@ -126,8 +157,12 @@ class ApplicationTests(unittest.TestCase):
             evidence=self.evidence,
         )
 
-    def evaluate(self) -> Judgement:
+    def collect(self) -> DrivingState:
         self.collector.collect()
+        return self.inferencer.infer()
+
+    def evaluate(self) -> Judgement:
+        self.collect()
         return present(self.evaluator.evaluate().assessment).judgement
 
     def codes(self) -> set[str]:
@@ -140,12 +175,45 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(self.algorithm.calls, [])
         self.assertIsNone(state.assessment)
         self.assertEqual(state.assessment_version, 0)
+        self.assertEqual(state.hardware.speed, self.sources.current.speed)
+        self.assertEqual(state.perception.results, ())
+        self.assertTrue(all(not model.calls for model in self.models.values()))
+        state = self.inferencer.infer()
         self.assertEqual(state.observations, self.sources.current)
-        self.assertEqual(self.sources.selected_contexts[-1], state.observations.context)
+        self.assertEqual(self.algorithm.calls, [])
+
+    def test_failed_model_blocks_assessment_without_reusing_previous_outputs(
+        self,
+    ) -> None:
+        self.evaluate()
+
+        def fail(request: ModelInput) -> None:
+            raise OSError("inference failed")
+
+        self.models["model-1"].on_infer = fail
+        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertIn("model_failed", self.codes())
+        self.assertIsNone(self.store.snapshot().perception.observations.signal)
+        self.assertEqual(self.buffer.snapshot().frame_sequences, ())
+        self.assertEqual(len(self.algorithm.calls), 1)
+
+    def test_raw_frame_arrival_keeps_assessment_but_new_model_results_invalidate_it(
+        self,
+    ) -> None:
+        self.evaluate()
+        assessed = self.store.snapshot()
+        self.assertIsNotNone(assessed.current_assessment(self.clock.now()))
+        buffered = self.collector.collect()
+        self.assertEqual(buffered.observation_version, assessed.observation_version)
+        self.assertIsNotNone(buffered.current_assessment(self.clock.now()))
+        inferred = self.inferencer.infer()
+        self.assertGreater(inferred.observation_version, assessed.observation_version)
+        self.assertIsNone(inferred.current_assessment(self.clock.now()))
 
     def test_runtime_delivers_and_outputs_the_collected_assessment(self) -> None:
         runtime = DrivingRuntime(
             collector=self.collector,
+            inferencer=self.inferencer,
             evaluator=self.evaluator,
             notifier=self.notifier,
             output=self.output,
@@ -161,14 +229,14 @@ class ApplicationTests(unittest.TestCase):
         self.assertTrue(present(state.output_delivery).success)
         self.assertEqual(
             [record.operation for record in self.evidence.records],
-            ["collect", "evaluate", "notify", "output"],
+            ["collect", "infer", "evaluate", "notify", "output"],
         )
 
     def test_all_four_conditions_pass_through_external_port_and_internal_policy(
         self,
     ) -> None:
         """DZ-AT-01~04: 계산 결과와 알림 표를 구분해 검증한다."""
-        self.collector.collect()
+        self.collect()
         for stop, go, expected, intent in (
             (True, False, Judgement.STOP_ONLY, NotificationIntent.WARNING),
             (False, True, Judgement.PASS_ONLY, NotificationIntent.CLEAR),
@@ -192,10 +260,11 @@ class ApplicationTests(unittest.TestCase):
                 self.assertEqual(request.observation_version, state.observation_version)
                 self.assertEqual(request.yellow_remaining_s, 9.0)
                 self.assertEqual(request.parameters, self.parameters)
+                self.assertEqual(request.model_results, state.perception.results)
         self.assertEqual(len(self.algorithm.calls), 4)
 
     def test_partial_collection_preserves_original_sample_time(self) -> None:
-        before = self.collector.collect()
+        before = self.collect()
         self.clock.advance(100_000_000)
         speed = present(synthetic_observations(self.clock.now()).speed)
         self.sources.current = DrivingObservations(speed=speed)
@@ -238,7 +307,7 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
         state = self.store.snapshot()
         self.assertIsNone(state.observations.speed)
-        self.assertIn("collection_failed", {i.code for i in state.collection_issues})
+        self.assertIn("collection_failed", {i.code for i in state.hardware.issues})
 
     def test_invalid_numeric_inputs_do_not_reach_algorithm(self) -> None:
         original = self.sources.current
@@ -324,7 +393,7 @@ class ApplicationTests(unittest.TestCase):
 
     def test_expiration_and_skew_boundaries(self) -> None:
         """DZ-AT-08: 유효기간 경계는 포함, 초과는 제외한다."""
-        self.collector.collect()
+        self.collect()
         self.clock.advance(self.validation.max_age_ns)
         self.assertEqual(
             present(self.evaluator.evaluate().assessment).judgement, Judgement.STOP_ONLY
@@ -349,6 +418,26 @@ class ApplicationTests(unittest.TestCase):
         self.assertIn("time_skew", self.codes())
         self.assertEqual(self.algorithm.calls, [])
 
+    def test_model_input_time_is_checked_even_when_result_observations_are_fresh(
+        self,
+    ) -> None:
+        old = self.clock.now()
+        self.clock.advance(self.validation.max_age_ns + 1)
+        self.sources.current = synthetic_observations(self.clock.now())
+        self.inputs.captured_at = lambda: old
+        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertIn("expired_input", self.codes())
+        self.assertEqual(self.algorithm.calls, [])
+
+    def test_skew_includes_frame_time_not_just_normalized_model_fields(self) -> None:
+        old = replace(
+            self.clock.now(), ns=self.clock.now().ns - self.validation.max_skew_ns - 1
+        )
+        self.inputs.captured_at = lambda: old
+        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertIn("time_skew", self.codes())
+        self.assertEqual(self.algorithm.calls, [])
+
     def test_unmapped_clock_and_future_samples_are_rejected(self) -> None:
         original = self.sources.current
         speed = present(original.speed)
@@ -365,7 +454,7 @@ class ApplicationTests(unittest.TestCase):
                 self.assertIn(code, self.codes())
 
     def test_out_of_order_sample_does_not_rewind_observations(self) -> None:
-        before = self.collector.collect()
+        before = self.collect()
         old = present(before.observations.speed)
         earlier = replace(old.meta.source_at, ns=old.meta.source_at.ns - 1)
         self.sources.current = replace(
@@ -379,7 +468,7 @@ class ApplicationTests(unittest.TestCase):
         after = self.collector.collect()
         self.assertEqual(after.observations.speed, old)
         self.assertEqual(after.observation_version, before.observation_version)
-        self.assertIn("out_of_order", {issue.code for issue in after.collection_issues})
+        self.assertIn("out_of_order", {issue.code for issue in after.hardware.issues})
 
     def test_foreign_session_input_is_rejected(self) -> None:
         speed = present(self.sources.current.speed)
@@ -392,9 +481,15 @@ class ApplicationTests(unittest.TestCase):
 
     def test_repeated_observations_do_not_repeat_successful_warning(self) -> None:
         """DZ-AT-09."""
+
+        class NoNewInputs:
+            def read_inputs(self) -> SensorInputs:
+                return SensorInputs()
+
         self.evaluate()
         self.notifier.deliver()
         before = self.store.snapshot()
+        self.collector.inputs = NoNewInputs()
         self.evaluate()
         self.assertIsNone(self.notifier.deliver())
         self.assertEqual(
@@ -460,7 +555,7 @@ class ApplicationTests(unittest.TestCase):
                 value=replace(present(direction.value), approach_id="next-approach"),
             ),
         )
-        self.collector.collect()
+        self.collect()
         self.output.output()
         self.assertIsNone(self.display.requests[-1].current_assessment)
         self.notifier.deliver()
@@ -589,14 +684,14 @@ class ApplicationTests(unittest.TestCase):
     def test_collection_during_algorithm_does_not_publish_old_result_as_current(
         self,
     ) -> None:
-        self.collector.collect()
+        self.collect()
 
         def collect_new(request: DilemmaZoneInput) -> None:
             speed = present(self.sources.current.speed)
             self.sources.current = replace(
                 self.sources.current, speed=replace(speed, value=12.0)
             )
-            self.collector.collect()
+            self.collect()
 
         self.algorithm.on_evaluate = collect_new
         state = self.evaluator.evaluate()
@@ -655,7 +750,7 @@ class ApplicationTests(unittest.TestCase):
         self.assertIsNone(self.store.snapshot().recording_issue)
 
     def test_snapshots_are_immutable_and_do_not_change_after_publication(self) -> None:
-        snapshot = self.collector.collect()
+        snapshot = self.collect()
         with self.assertRaises(FrozenInstanceError):
             snapshot.__setattr__("observation_version", 100)
         self.evaluator.evaluate()

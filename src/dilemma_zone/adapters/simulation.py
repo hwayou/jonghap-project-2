@@ -9,17 +9,24 @@ from dilemma_zone.application.contracts import (
     DrivingContext,
     DrivingObservations,
     EvidenceRecord,
+    ImageFrame,
+    ImuSample,
     Issue,
+    ModelInput,
+    ModelResult,
     MotionObservations,
     Movement,
     NotificationRequest,
     Observation,
     ObservationMeta,
     OutputRequest,
+    PerceptionObservations,
+    SensorInputs,
     SignalColor,
     SignalState,
     SignalTiming,
     TimePoint,
+    Vector3,
 )
 
 
@@ -37,29 +44,94 @@ class ManualClock:
 
 
 class ReplayObservations:
+    """Mutable synthetic scenario, shared by the speed and injected model fixtures."""
+
     def __init__(self, observations: DrivingObservations) -> None:
         self.current = observations
-        self.selected_contexts: list[DrivingContext | None] = []
-
-    def read_direction(self) -> Observation[DrivingContext] | None:
-        return self.current.direction
 
     def read_speed(self) -> Observation[float] | None:
         return self.current.speed
 
-    def read_signal(
-        self, context: DrivingContext | None
-    ) -> Observation[SignalState] | None:
-        self.selected_contexts.append(context)
-        return self.current.signal
 
-    def read_timing(
-        self, context: DrivingContext | None
-    ) -> Observation[SignalTiming] | None:
-        return self.current.timing
+class SyntheticSensorInputs:
+    def __init__(self, clock: ManualClock, session_id: str) -> None:
+        self.clock = clock
+        self.session_id = session_id
+        self.sequence = 0
+        self.captured_at: Callable[[], TimePoint] | None = None
 
-    def read_motion(self, context: DrivingContext | None) -> MotionObservations:
-        return self.current.motion
+    def read_inputs(self) -> SensorInputs:
+        self.sequence += 1
+        received = self.clock.now()
+        at = self.captured_at() if self.captured_at is not None else received
+
+        def meta(name: str) -> ObservationMeta:
+            return ObservationMeta(
+                session_id=self.session_id,
+                record_id=f"{name}-{self.sequence}",
+                provider_id="synthetic-sensors",
+                source_at=at,
+                received_at=received,
+                aligned_at=at,
+                origin="synthetic",
+            )
+
+        return SensorInputs(
+            frames=(
+                ImageFrame(
+                    meta=meta("frame"), data=b"synthetic-frame", encoding="test"
+                ),
+            ),
+            imu_samples=(
+                ImuSample(
+                    meta=meta("imu"),
+                    acceleration_mps2=Vector3(x=0.0, y=0.0, z=0.0),
+                    angular_velocity_rad_s=Vector3(x=0.0, y=0.0, z=0.0),
+                ),
+            ),
+        )
+
+
+class InjectedModel:
+    """Returns injected observations, not an actual inference result."""
+
+    def __init__(
+        self, model_id: str, observations: Callable[[], PerceptionObservations]
+    ) -> None:
+        self.model_id = model_id
+        self.observations = observations
+        self.calls: list[ModelInput] = []
+        self.on_infer: Callable[[ModelInput], None] | None = None
+
+    def infer(self, request: ModelInput) -> ModelResult:
+        self.calls.append(request)
+        if self.on_infer is not None:
+            self.on_infer(request)
+        return ModelResult(
+            model_id=self.model_id,
+            model_version="injected-model-v1",
+            input_sequence=request.sequence,
+            frame_id=request.frame.meta.record_id,
+            input_at=request.frame.meta.aligned_at or request.frame.meta.source_at,
+            observations=self.observations(),
+        )
+
+
+def injected_models(source: ReplayObservations) -> dict[str, InjectedModel]:
+    # This split belongs to the fixture; actual model responsibilities are still open.
+    def first() -> PerceptionObservations:
+        o = source.current
+        return PerceptionObservations(
+            direction=o.direction, signal=o.signal, timing=o.timing
+        )
+
+    def second() -> PerceptionObservations:
+        return PerceptionObservations(motion=source.current.motion)
+
+    return {
+        "model-1": InjectedModel("model-1", first),
+        "model-2": InjectedModel("model-2", second),
+    }
 
 
 class InjectedDecisionAlgorithm:

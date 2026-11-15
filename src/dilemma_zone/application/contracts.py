@@ -121,6 +121,8 @@ class MotionObservations:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DrivingObservations:
+    """Read-only projection of hardware and perception for UC-02."""
+
     direction: Observation[DrivingContext] | None = None
     speed: Observation[float] | None = None
     signal: Observation[SignalState] | None = None
@@ -130,6 +132,102 @@ class DrivingObservations:
     @property
     def context(self) -> DrivingContext | None:
         return self.direction.value if self.direction is not None else None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Vector3:
+    x: float
+    y: float
+    z: float
+
+    def __post_init__(self) -> None:
+        if not all(isfinite(v) for v in (self.x, self.y, self.z)):
+            raise ValueError("vector components must be finite")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ImageFrame:
+    """Provisional immutable input; the adapter declares its payload encoding."""
+
+    meta: ObservationMeta
+    data: bytes
+    encoding: str
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.data, bytes)
+            or not self.data
+            or not self.encoding.strip()
+        ):
+            raise ValueError("a frame requires immutable bytes and an encoding")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ImuSample:
+    meta: ObservationMeta
+    acceleration_mps2: Vector3
+    angular_velocity_rad_s: Vector3
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SensorInputs:
+    frames: tuple[ImageFrame, ...] = ()
+    imu_samples: tuple[ImuSample, ...] = ()
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ModelInput:
+    sequence: int
+    frame: ImageFrame
+    imu_samples: tuple[ImuSample, ...]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PerceptionObservations:
+    """Provisional projection into the existing assessment contract, not raw detections."""
+
+    direction: Observation[DrivingContext] | None = None
+    signal: Observation[SignalState] | None = None
+    timing: Observation[SignalTiming] | None = None
+    motion: MotionObservations = field(default_factory=MotionObservations)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ModelResult:
+    model_id: str
+    model_version: str
+    input_sequence: int
+    frame_id: str
+    input_at: TimePoint
+    observations: PerceptionObservations
+    issues: tuple[Issue, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not all(
+            (self.model_id.strip(), self.model_version.strip(), self.frame_id.strip())
+        ):
+            raise ValueError("model result requires model, version and frame IDs")
+        if type(self.input_sequence) is not int or self.input_sequence <= 0:
+            raise ValueError("model result requires a positive input sequence")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class HardwareState:
+    speed: Observation[float] | None = None
+    latest_imu: ImuSample | None = None
+    version: int = 0
+    updated_at: TimePoint | None = None
+    issues: tuple[Issue, ...] = ()
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PerceptionState:
+    observations: PerceptionObservations = field(default_factory=PerceptionObservations)
+    results: tuple[ModelResult, ...] = ()
+    input_sequence: int = 0
+    version: int = 0
+    updated_at: TimePoint | None = None
+    issues: tuple[Issue, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -202,6 +300,7 @@ class DilemmaZoneInput:
     yellow_remaining_s: float
     parameters: DilemmaParameters
     observations: DrivingObservations
+    model_results: tuple[ModelResult, ...]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -255,13 +354,23 @@ class DrivingState:
     version: int = 0
     observation_version: int = 0
     assessment_version: int = 0
-    observations: DrivingObservations = field(default_factory=DrivingObservations)
-    collected_at: TimePoint | None = None
-    collection_issues: tuple[Issue, ...] = ()
+    hardware: HardwareState = field(default_factory=HardwareState)
+    perception: PerceptionState = field(default_factory=PerceptionState)
     assessment: Assessment | None = None
     notification_delivery: DeliveryReceipt | None = None
     output_delivery: DeliveryReceipt | None = None
     recording_issue: Issue | None = None
+
+    @property
+    def observations(self) -> DrivingObservations:
+        p = self.perception.observations
+        return DrivingObservations(
+            speed=self.hardware.speed,
+            direction=p.direction,
+            signal=p.signal,
+            timing=p.timing,
+            motion=p.motion,
+        )
 
     def current_assessment(self, now: TimePoint) -> Assessment | None:
         a = self.assessment
@@ -298,7 +407,7 @@ class OutputRequest:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class EvidenceRecord:
-    operation: Literal["collect", "evaluate", "notify", "output"]
+    operation: Literal["collect", "infer", "evaluate", "notify", "output"]
     recorded_at: TimePoint
     snapshot: DrivingState
     issues: tuple[Issue, ...] = ()
