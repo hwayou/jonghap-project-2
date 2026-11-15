@@ -3,6 +3,7 @@ from math import isfinite
 
 from dilemma_zone.application.contracts import (
     Assessment,
+    DecelerationPolicy,
     DilemmaParameters,
     DilemmaZoneInput,
     DilemmaZoneResult,
@@ -21,6 +22,7 @@ from dilemma_zone.application.ports.outbound import (
     ClockPort,
     EvaluateDilemmaZonePort,
     EvidencePort,
+    ReadDecelerationPolicyPort,
 )
 from dilemma_zone.application.state import DrivingStateStore, record_evidence
 from dilemma_zone.domain.notification_policy import NotificationPolicy
@@ -40,6 +42,7 @@ class EvaluateDrivingStateService(EvaluateDrivingStatePort):
 
         [판정 실행]
         algorithm:           정지·통과 조건 판정기
+        deceleration_policy_reader: 주행 맥락에 적용할 제동 감속도 정책
 
         [정책·설정]
         notification_policy: 판정 결과에 따른 알림 결정 정책
@@ -59,6 +62,7 @@ class EvaluateDrivingStateService(EvaluateDrivingStatePort):
         store: DrivingStateStore,
         clock: ClockPort,
         algorithm: EvaluateDilemmaZonePort,
+        deceleration_policy_reader: ReadDecelerationPolicyPort,
         notification_policy: NotificationPolicy,
         validation: ValidationPolicy,
         parameters: DilemmaParameters,
@@ -67,6 +71,7 @@ class EvaluateDrivingStateService(EvaluateDrivingStatePort):
         self.store = store
         self.clock = clock
         self.algorithm = algorithm
+        self.deceleration_policy_reader = deceleration_policy_reader
         self.notification_policy = notification_policy
         self.validation = validation
         self.parameters = parameters
@@ -253,6 +258,18 @@ class EvaluateDrivingStateService(EvaluateDrivingStatePort):
             min(t.ns for t in times) + self.validation.max_age_ns,
             start.ns + int(duration_ns) - 1,
         )
+        try:
+            policy = self.deceleration_policy_reader.read_policy(context)
+            if not isinstance(policy, DecelerationPolicy):
+                raise ValueError("provider returned a value outside the policy contract")
+        except Exception as exc:
+            issues.append(
+                Issue(
+                    code="deceleration_policy_failed",
+                    detail=str(exc) or type(exc).__name__,
+                )
+            )
+            return finish(Judgement.UNDETERMINED)
         request = DilemmaZoneInput(
             session_id=state.session_id,
             observation_version=state.observation_version,
@@ -265,6 +282,7 @@ class EvaluateDrivingStateService(EvaluateDrivingStatePort):
             acceleration_mps2=acceleration,
             yellow_remaining_s=remaining_ns / 1_000_000_000,
             parameters=self.parameters,
+            deceleration_policy=policy,
             observations=observations,
             model_results=state.perception.results,
         )
@@ -280,6 +298,7 @@ class EvaluateDrivingStateService(EvaluateDrivingStatePort):
                 or result.context != request.context
                 or result.yellow_event_id != request.yellow_event_id
                 or result.configuration_version != request.parameters.version
+                or result.deceleration_policy_version != request.deceleration_policy.version
             ):
                 raise ValueError(
                     "algorithm result does not match the requested context, version or settings"

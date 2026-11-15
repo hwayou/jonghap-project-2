@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 
 from dilemma_zone.adapter_factory import build_adapters
 from dilemma_zone.adapters.outbound.console import ConsoleOutput
+from dilemma_zone.adapters.outbound.deceleration import FixedDecelerationPolicyAdapter
 from dilemma_zone.adapters.simulation import InjectedDecisionAlgorithm, MemoryOutput
 from dilemma_zone.application.contracts import OutputRequest
 from dilemma_zone.bootstrap import build_application, run_application
@@ -30,6 +31,14 @@ class BootstrapTests(unittest.TestCase):
         speed = app.store.snapshot().hardware.speed
         assert speed is not None
         self.assertEqual(speed.value, 10.0)
+        policy = settings.deceleration_policy
+        self.assertEqual(policy.deceleration_mps2, 3.048)
+        self.assertIn("chapter5.htm", policy.source)
+        self.assertEqual(record["deceleration_policy"]["version"], policy.version)
+        self.assertEqual(record["deceleration_policy"]["source"], policy.source)
+        self.assertEqual(
+            record["deceleration_policy"]["applicability"], policy.applicability
+        )
 
     def test_custom_toml_selects_memory_output_and_propagates_session(self) -> None:
         original = files("dilemma_zone").joinpath("default.toml").read_text()
@@ -151,6 +160,46 @@ class BootstrapTests(unittest.TestCase):
         record = json.loads(output.getvalue())
         self.assertIsNone(record["judgement"])
         self.assertIsNone(record["can_stop"])
+        self.assertIsNone(record["deceleration_policy"])
+
+
+    def test_custom_deceleration_policy_is_selected_and_recorded(self) -> None:
+        settings = read_settings()
+        policy = replace(
+            settings.deceleration_policy,
+            version="calibrated-reference-v1",
+            source="controlled braking calibration",
+            applicability="calibrated vehicle and test surface",
+            deceleration_mps2=2.5,
+        )
+        settings = replace(settings, deceleration_policy=policy)
+        adapters = build_adapters(settings)
+        self.assertIsInstance(
+            adapters.deceleration_policy, FixedDecelerationPolicyAdapter
+        )
+        app = build_application(adapters, settings)
+        with redirect_stdout(io.StringIO()):
+            run_application(app)
+        assessment = app.store.snapshot().assessment
+        assert assessment is not None and assessment.request is not None
+        self.assertEqual(assessment.request.deceleration_policy, policy)
+
+    def test_toml_policy_validation_and_old_deceleration_setting(self) -> None:
+        original = files("dilemma_zone").joinpath("default.toml").read_text()
+        changes = (
+            ("deceleration_mps2 = 3.048", "deceleration_mps2 = 0"),
+            ("deceleration_mps2 = 3.048", "deceleration_mps2 = nan"),
+            ("deceleration_mps2 = 3.048", "deceleration_mps2 = true"),
+            ('version = "fhwa-yellow-reference-v1"', 'version = ""'),
+            ("[parameters]", "[parameters]\ndeceleration_mps2 = 3.0"),
+        )
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "policy.toml"
+            for old, new in changes:
+                with self.subTest(setting=new):
+                    path.write_text(original.replace(old, new))
+                    with self.assertRaises(ValueError):
+                        read_settings(path)
 
 
 if __name__ == "__main__":

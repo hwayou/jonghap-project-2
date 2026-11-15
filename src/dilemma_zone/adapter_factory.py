@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from functools import cache
 
 from .adapters.outbound.console import ConsoleOutput
+from .adapters.outbound.deceleration import FixedDecelerationPolicyAdapter
 from .adapters.simulation import (
     InjectedDecisionAlgorithm,
     InjectedModel,
@@ -26,6 +27,7 @@ from .application.ports.outbound import (
     NotificationPort,
     OutputPort,
     ReadCameraFramesPort,
+    ReadDecelerationPolicyPort,
     ReadImuSamplesPort,
     ReadSpeedObservationPort,
 )
@@ -47,6 +49,7 @@ class AdapterBindings:
         [추론·판정 실행]
         models:       모델 ID별 추론 실행기
         algorithm:    정지·통과 조건 판정기
+        deceleration_policy: 판정에 적용할 제동 감속도 정책 제공자
 
         [알림·출력]
         notification: 알림 전달기
@@ -62,6 +65,7 @@ class AdapterBindings:
     speed: ReadSpeedObservationPort
     models: Mapping[str, ModelInferencePort]
     algorithm: EvaluateDilemmaZonePort
+    deceleration_policy: ReadDecelerationPolicyPort
     notification: NotificationPort
     output: OutputPort
     evidence: EvidencePort
@@ -138,6 +142,11 @@ def build_adapters(settings: Settings) -> AdapterBindings:
             {
                 "injected": lambda: InjectedDecisionAlgorithm(True, False),
             },
+        ),
+        deceleration_policy=_select(
+            "deceleration_policy",
+            selected.deceleration_policy,
+            {"fixed": lambda: FixedDecelerationPolicyAdapter(settings.deceleration_policy)},
         ),
         notification=_select(
             "notification",

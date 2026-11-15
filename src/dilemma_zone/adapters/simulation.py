@@ -177,6 +177,7 @@ class InjectedDecisionAlgorithm:
             can_pass=self.can_pass,
             algorithm_version="injected-test-v1",
             configuration_version=request.parameters.version,
+            deceleration_policy_version=request.deceleration_policy.version,
             issues=(
                 Issue(code="injected_unknown", detail="test result is undetermined"),
             )

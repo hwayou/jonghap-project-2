@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import cast
 
 from .application.contracts import (
+    DecelerationPolicy,
     DeliveryPolicy,
     DilemmaParameters,
     TimePoint,
@@ -25,6 +26,7 @@ class AdapterSettings:
     model_1: str
     model_2: str
     algorithm: str
+    deceleration_policy: str
     notification: str
     output: str
     evidence: str
@@ -55,6 +57,7 @@ class Settings:
         [정책·설정]
         validation: 관측 유효성 및 복구 허용 기준
         parameters: 판정 계산에 필요한 매개변수
+        deceleration_policy: 고정 감속도 어댑터에 주입할 정책과 근거
         delivery:   성공한 알림의 반복 전달 정책
     """
 
@@ -64,6 +67,7 @@ class Settings:
     buffer: BufferSettings
     validation: ValidationPolicy
     parameters: DilemmaParameters
+    deceleration_policy: DecelerationPolicy
     delivery: DeliveryPolicy
 
 
@@ -115,6 +119,9 @@ def read_settings(path: Path | None = None) -> Settings:
     buffer = _section(data, "buffer")
     validation = _section(data, "validation")
     parameters = _section(data, "parameters")
+    deceleration = _section(data, "deceleration_policy")
+    if "deceleration_mps2" in parameters:
+        raise ValueError("move parameters.deceleration_mps2 to [deceleration_policy]")
     delivery = _section(data, "delivery")
     interval = (
         _integer(delivery, "repeat_interval_ns")
@@ -141,9 +148,14 @@ def read_settings(path: Path | None = None) -> Settings:
             version=_string(parameters, "version"),
             source=_string(parameters, "source"),
             reaction_time_s=_number(parameters, "reaction_time_s"),
-            deceleration_mps2=_number(parameters, "deceleration_mps2"),
             time_margin_s=_number(parameters, "time_margin_s"),
             distance_margin_m=_number(parameters, "distance_margin_m"),
+        ),
+        deceleration_policy=DecelerationPolicy(
+            version=_string(deceleration, "version"),
+            source=_string(deceleration, "source"),
+            applicability=_string(deceleration, "applicability"),
+            deceleration_mps2=_number(deceleration, "deceleration_mps2"),
         ),
         delivery=DeliveryPolicy(repeat_interval_ns=interval),
     )

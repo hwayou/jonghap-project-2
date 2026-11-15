@@ -14,6 +14,7 @@ speed = "replay"
 model_1 = "injected"
 model_2 = "injected"
 algorithm = "injected"
+deceleration_policy = "fixed"
 notification = "memory"
 output = "console"
 evidence = "memory"
@@ -35,9 +36,15 @@ require_acceleration = false
 version = "test-settings-v1"
 source = "synthetic test fixture"
 reaction_time_s = 1.0
-deceleration_mps2 = 3.0
 time_margin_s = 0.2
 distance_margin_m = 1.0
+
+[deceleration_policy]
+version = "fhwa-yellow-reference-v1"
+source = "FHWA Traffic Signal Timing Manual (2008), section 5.3.2, 10 ft/s²; https://ops.fhwa.dot.gov/publications/fhwahop08024/chapter5.htm"
+applicability = "Reference assumption for expected yellow-signal response; constant deceleration, no grade or traction adjustment; vehicle and road capability not verified"
+# Exact conversion of the cited 10 ft/s². This is not a live braking measurement.
+deceleration_mps2 = 3.048
 
 [delivery]
 # Omit repeat_interval_ns to suppress repeated successful notifications.

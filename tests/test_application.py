@@ -1,8 +1,10 @@
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError, replace
+from unittest.mock import Mock, patch
 
 from dilemma_zone.adapters.inbound.runtime import DrivingRuntime
+from dilemma_zone.adapters.outbound.deceleration import FixedDecelerationPolicyAdapter
 from dilemma_zone.adapters.simulation import (
     InjectedDecisionAlgorithm,
     ManualClock,
@@ -17,6 +19,7 @@ from dilemma_zone.adapters.simulation import (
 )
 from dilemma_zone.application.contracts import (
     CameraFrame,
+    DecelerationPolicy,
     DeliveryPolicy,
     DilemmaParameters,
     DilemmaZoneInput,
@@ -96,10 +99,16 @@ class ApplicationTests(unittest.TestCase):
             version="test-settings-v1",
             source="synthetic test fixture",
             reaction_time_s=1.0,
-            deceleration_mps2=3.0,
             time_margin_s=0.2,
             distance_margin_m=1.0,
         )
+        self.deceleration_policy = DecelerationPolicy(
+            version="test-deceleration-v1",
+            source="synthetic test fixture",
+            applicability="synthetic scenario only",
+            deceleration_mps2=3.0,
+        )
+        self.policy_reader = FixedDecelerationPolicyAdapter(self.deceleration_policy)
         self.models = injected_models(self.sources)
         self.camera = SyntheticCamera(self.clock, "test-session")
         self.imu = SyntheticImu(self.clock, "test-session")
@@ -143,6 +152,7 @@ class ApplicationTests(unittest.TestCase):
             store=self.store,
             clock=self.clock,
             algorithm=self.algorithm,
+            deceleration_policy_reader=self.policy_reader,
             notification_policy=NotificationPolicy(),
             validation=self.validation,
             parameters=self.parameters,
@@ -174,6 +184,160 @@ class ApplicationTests(unittest.TestCase):
         return {
             issue.code for issue in present(self.store.snapshot().assessment).issues
         }
+
+    def test_deceleration_policy_is_queried_once_and_preserved_in_evidence(
+        self,
+    ) -> None:
+        reader = Mock(wraps=self.policy_reader)
+        self.evaluator.deceleration_policy_reader = reader
+        self.assertEqual(self.evaluate(), Judgement.STOP_ONLY)
+        reader.read_policy.assert_called_once_with(self.sources.current.context)
+        assessment = present(self.store.snapshot().assessment)
+        request = present(assessment.request)
+        self.assertIs(request.deceleration_policy, self.deceleration_policy)
+        self.assertEqual(
+            present(assessment.result).deceleration_policy_version,
+            self.deceleration_policy.version,
+        )
+        self.assertEqual(self.evidence.records[-1].assessment, assessment)
+        self.notifier.deliver()
+        self.output.output()
+        self.assertEqual(self.notifications.requests[-1].assessment, assessment)
+        self.assertEqual(self.display.requests[-1].current_assessment, assessment)
+
+    def test_policy_failure_replaces_previous_assessment_without_calling_algorithm(
+        self,
+    ) -> None:
+        self.evaluate()
+        reader = Mock()
+        reader.read_policy.side_effect = OSError("policy unavailable")
+        self.evaluator.deceleration_policy_reader = reader
+        assessment = present(self.evaluator.evaluate().assessment)
+        self.assertEqual(assessment.judgement, Judgement.UNDETERMINED)
+        self.assertIn("deceleration_policy_failed", self.codes())
+        self.assertEqual(len(self.algorithm.calls), 1)
+        self.assertIsNone(assessment.request)
+        self.assertIsNone(assessment.result)
+        self.notifier.deliver()
+        self.assertEqual(
+            self.notifications.requests[-1].intent, NotificationIntent.UNDETERMINED
+        )
+
+    def test_invalid_policy_response_is_not_used_as_a_default(self) -> None:
+        for response in (None, 3.0):
+            with self.subTest(response=response):
+                reader = Mock()
+                reader.read_policy.return_value = response
+                self.evaluator.deceleration_policy_reader = reader
+                self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+                self.assertIn("deceleration_policy_failed", self.codes())
+                self.assertEqual(self.algorithm.calls, [])
+
+    def test_invalid_inputs_and_out_of_scope_skip_policy_lookup(self) -> None:
+        original = self.sources.current
+        signal = present(original.signal)
+        distance = present(original.motion.distance)
+        cases = (
+            replace(original, motion=replace(original.motion, distance=None)),
+            replace(
+                original,
+                signal=replace(
+                    signal,
+                    value=replace(present(signal.value), color=SignalColor.GREEN),
+                ),
+            ),
+            replace(
+                original,
+                motion=replace(original.motion, distance=replace(distance, value=0.0)),
+            ),
+        )
+        reader = Mock()
+        self.evaluator.deceleration_policy_reader = reader
+        for observations, expected in zip(
+            cases,
+            (Judgement.UNDETERMINED, Judgement.OUT_OF_SCOPE, Judgement.OUT_OF_SCOPE),
+            strict=True,
+        ):
+            with self.subTest(expected=expected):
+                self.sources.current = observations
+                self.assertEqual(self.evaluate(), expected)
+        reader.read_policy.assert_not_called()
+        self.assertEqual(self.algorithm.calls, [])
+
+    def test_each_calculation_uses_one_policy_snapshot_and_keeps_previous_evidence(
+        self,
+    ) -> None:
+        second = replace(
+            self.deceleration_policy,
+            version="test-deceleration-v2",
+            deceleration_mps2=2.0,
+        )
+        reader = Mock()
+        reader.read_policy.side_effect = [self.deceleration_policy, second]
+        self.evaluator.deceleration_policy_reader = reader
+        self.evaluate()
+        before = present(self.store.snapshot().assessment)
+        self.evaluator.evaluate()
+        after = present(self.store.snapshot().assessment)
+        self.assertEqual(reader.read_policy.call_count, 2)
+        self.assertIs(
+            present(before.request).deceleration_policy, self.deceleration_policy
+        )
+        self.assertIs(present(after.request).deceleration_policy, second)
+        self.assertEqual(
+            present(after.result).deceleration_policy_version, second.version
+        )
+        self.assertEqual(before.observation_version, after.observation_version)
+        self.assertIn(before, [record.assessment for record in self.evidence.records])
+
+    def test_algorithm_result_with_another_policy_version_is_rejected(self) -> None:
+        evaluate = self.algorithm.evaluate
+        with patch.object(
+            self.algorithm,
+            "evaluate",
+            side_effect=lambda request: replace(
+                evaluate(request), deceleration_policy_version="different-policy"
+            ),
+        ):
+            self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertIn("algorithm_failed", self.codes())
+        self.assertIsNone(present(self.store.snapshot().assessment).result)
+        self.assertEqual(
+            present(
+                present(self.store.snapshot().assessment).request
+            ).deceleration_policy,
+            self.deceleration_policy,
+        )
+
+    def test_external_calculation_can_use_the_supplied_deceleration(self) -> None:
+        evaluate = self.algorithm.evaluate
+
+        def kinematic(request: DilemmaZoneInput) -> DilemmaZoneResult:
+            stopping_distance = (
+                request.speed_mps * request.parameters.reaction_time_s
+                + request.speed_mps**2
+                / (2 * request.deceleration_policy.deceleration_mps2)
+                + request.parameters.distance_margin_m
+            )
+            return replace(
+                evaluate(request),
+                can_stop=request.distance_m >= stopping_distance,
+                can_pass=True,
+            )
+
+        with patch.object(self.algorithm, "evaluate", side_effect=kinematic):
+            self.assertEqual(self.evaluate(), Judgement.BOTH)
+            lower = replace(
+                self.deceleration_policy,
+                version="lower-deceleration-v1",
+                deceleration_mps2=2.0,
+            )
+            self.evaluator.deceleration_policy_reader = FixedDecelerationPolicyAdapter(
+                lower
+            )
+            self.assertEqual(
+                present(self.evaluator.evaluate().assessment).judgement, Judgement.PASS_ONLY
+            )
 
     def test_collection_does_not_evaluate_or_decide_notifications(self) -> None:
         state = self.collector.collect()

@@ -4,8 +4,10 @@ from typing import Protocol
 
 from dilemma_zone.application.contracts import (
     CameraFrame,
+    DecelerationPolicy,
     DilemmaZoneInput,
     DilemmaZoneResult,
+    DrivingContext,
     EvidenceRecord,
     ImuSample,
     ModelInput,
@@ -68,12 +70,24 @@ class ModelInferencePort(Protocol):
     def infer(self, model_input: ModelInput) -> ModelResult: ...
 
 
+class ReadDecelerationPolicyPort(Protocol):
+    """UC-02가 검증한 주행 맥락에 적용할 제동 감속도 정책을 조회한다.
+
+    센서의 현재 가속도가 아닌 계산에 사용할 양수 감속도(m/s²)를 반환한다.
+    제공자는 출처·적용 조건·버전을 포함한 불변 정책을 반환하고, 조회 실패나
+    적용할 수 없는 맥락은 예외로 알린다. UC-02는 실패 시 계산을 호출하지 않는다.
+    """
+
+    def read_policy(self, context: DrivingContext) -> DecelerationPolicy: ...
+
+
+
 class EvaluateDilemmaZonePort(Protocol):
     """정지·통과 조건의 계산을 교체 가능한 외부 알고리즘에 맡긴다.
 
     UC-02가 검증한 관측·판정 시각·설정을 DilemmaZoneInput으로 전달하고,
     판정 어댑터가 알고리즘을 실행해 DilemmaZoneResult를 반환한다.
-    결과의 세션·관측 버전·대상·황색 사건·설정 버전은 요청과 대응해야 한다.
+    결과의 세션·관측 버전·대상·황색 사건·설정 및 감속도 정책 버전은 요청과 대응해야 한다.
     두 조건은 bool 두 개로, 판단불가는 둘 다 None과 사유로 표현한다.
 
     경고 여부는 UC-02가 별도의 내부 도메인 알림 정책으로 결정한다.

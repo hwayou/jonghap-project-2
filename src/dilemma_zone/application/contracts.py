@@ -306,11 +306,42 @@ class PerceptionState:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class DecelerationPolicy:
+    """제동 계산의 양수 감속도 가정과 근거. 현재 IMU 가속도 관측과 구분한다.
+
+    applicability는 제공자가 명시한 적용 조건이며 노면 상태의 측정 결과가 아니다.
+    값·출처·적용 조건을 변경한 제공자는 새 정책 버전을 사용해야 한다.
+    """
+
+    version: str
+    source: str
+    applicability: str
+    deceleration_mps2: float
+
+    def __post_init__(self) -> None:
+        if any(
+            not isinstance(value, str) or not value.strip()
+            for value in (self.version, self.source, self.applicability)
+        ):
+            raise ValueError(
+                "deceleration policy requires version, source and applicability"
+            )
+        value = self.deceleration_mps2
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not isfinite(value)
+            or value <= 0
+        ):
+            raise ValueError("deceleration must be finite and positive in m/s²")
+
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class DilemmaParameters:
     version: str
     source: str
     reaction_time_s: float
-    deceleration_mps2: float
     time_margin_s: float
     distance_margin_m: float
 
@@ -319,14 +350,11 @@ class DilemmaParameters:
             raise ValueError("parameters require version and source")
         values = (
             self.reaction_time_s,
-            self.deceleration_mps2,
             self.time_margin_s,
             self.distance_margin_m,
         )
-        if any(not isfinite(v) or v < 0 for v in values) or self.deceleration_mps2 == 0:
-            raise ValueError(
-                "parameters must be finite and nonnegative, deceleration > 0"
-            )
+        if any(not isfinite(v) or v < 0 for v in values):
+            raise ValueError("parameters must be finite and nonnegative")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -374,6 +402,7 @@ class DilemmaZoneInput:
     acceleration_mps2: float | None
     yellow_remaining_s: float
     parameters: DilemmaParameters
+    deceleration_policy: DecelerationPolicy
     observations: DrivingObservations
     model_results: tuple[ModelResult, ...]
 
@@ -388,14 +417,24 @@ class DilemmaZoneResult:
     can_pass: bool | None
     algorithm_version: str
     configuration_version: str
+    deceleration_policy_version: str
     issues: tuple[Issue, ...] = ()
 
     def __post_init__(self) -> None:
         judgement = classify_conditions(self.can_stop, self.can_pass)
         if judgement == Judgement.UNDETERMINED and not self.issues:
             raise ValueError("an undetermined result requires a reason")
-        if not self.algorithm_version.strip() or not self.configuration_version.strip():
-            raise ValueError("result requires algorithm and configuration versions")
+        if not all(
+            v.strip()
+            for v in (
+                self.algorithm_version,
+                self.configuration_version,
+                self.deceleration_policy_version,
+            )
+        ):
+            raise ValueError(
+                "result requires algorithm, configuration and policy versions"
+            )
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
