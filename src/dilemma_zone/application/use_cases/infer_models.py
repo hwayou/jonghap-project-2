@@ -23,6 +23,24 @@ from dilemma_zone.application.state import DrivingStateStore, record_evidence
 
 
 class InferModelsService(InferModelsPort):
+    """공유 입력으로 모델을 실행하고 추론 결과를 주행상태에 반영한다.
+
+    Attributes:
+
+        [데이터 보관]
+        store:    주행상태 및 판정결과 저장소
+        buffer:   추론에 필요한 데이터 전용 버퍼
+
+        [데이터 조회]
+        clock:    앱의 현재 시각
+
+        [모델 실행]
+        models:   모델 ID별 추론 실행기
+
+        [처리 기록]
+        evidence: 결과 및 실패 로그 기록기
+    """
+
     def __init__(
         self,
         *,

@@ -24,6 +24,17 @@ def main() -> None:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Application:
+    """조립한 앱의 실행 진입점과 공유 상태 저장소를 보관한다.
+
+    Attributes:
+
+        [실행 진입점]
+        runtime: 유스케이스 호출을 담당하는 런타임
+
+        [데이터 보관]
+        store:   주행상태 및 판정결과 저장소
+    """
+
     runtime: DrivingRuntime
     store: DrivingStateStore
 

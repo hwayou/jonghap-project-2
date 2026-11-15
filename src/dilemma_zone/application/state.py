@@ -21,7 +21,23 @@ from .ports.outbound import EvidencePort
 
 
 class DrivingStateStore:
-    """불변 스냅샷을 게시한다. 외부 포트 호출 중에는 상태 잠금을 잡지 않는다."""
+    """주행상태와 처리 결과를 갱신하고 불변 스냅샷을 제공한다.
+
+    외부 포트 호출 중에는 상태 잠금을 잡지 않는다.
+
+    Attributes:
+
+        [데이터 보관]
+        _state:            현재 주행상태 스냅샷
+
+        [동시 접근 제어]
+        _lock:             상태 조회·갱신 잠금
+        collection_lock:   수집 작업 간 중복 실행 방지 잠금
+        inference_lock:    추론 작업 간 중복 실행 방지 잠금
+        evaluation_lock:   판정 작업 간 중복 실행 방지 잠금
+        notification_lock: 알림 작업 간 중복 실행 방지 잠금
+        output_lock:       출력 작업 간 중복 실행 방지 잠금
+    """
 
     def __init__(self, session_id: str) -> None:
         if not session_id.strip():

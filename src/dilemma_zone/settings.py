@@ -39,6 +39,24 @@ class BufferSettings:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Settings:
+    """앱 실행과 유스케이스 조립에 필요한 설정을 묶는다.
+
+    Attributes:
+
+        [실행 설정]
+        session_id: 실행 세션 ID
+        clock:      시험용 시계의 초기 시각
+        adapters:   역할별 어댑터 선택 설정
+
+        [버퍼 설정]
+        buffer:     보관 용량·동시 처리 한도·IMU 조회 구간
+
+        [정책·설정]
+        validation: 관측 유효성 및 복구 허용 기준
+        parameters: 판정 계산에 필요한 매개변수
+        delivery:   성공한 알림의 반복 전달 정책
+    """
+
     session_id: str
     clock: TimePoint
     adapters: AdapterSettings

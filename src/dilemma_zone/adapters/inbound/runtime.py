@@ -11,7 +11,19 @@ from dilemma_zone.application.ports.inbound import (
 
 
 class DrivingRuntime:
-    """한 번의 처리 흐름을 실행한다. 호출 주기와 스케줄링은 실행 환경에서 정한다."""
+    """수집·추론·판정·알림·출력 유스케이스를 호출한다.
+
+    호출 주기와 스케줄링은 실행 환경에서 정한다.
+
+    Attributes:
+
+        [실행 진입점]
+        collector:  하드웨어 수집 유스케이스
+        inferencer: 모델 추론 유스케이스
+        evaluator:  주행상태 판정 유스케이스
+        notifier:   알림 전달 유스케이스
+        output:     주행상태 출력 유스케이스
+    """
 
     def __init__(
         self,

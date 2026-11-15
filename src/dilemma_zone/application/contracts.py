@@ -350,6 +350,27 @@ class DeliveryReceipt:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DrivingState:
+    """관측·판정·전달 결과를 담은 불변 주행상태 스냅샷이다.
+
+    Attributes:
+
+        [식별·버전]
+        session_id:            주행 세션 ID
+        version:               전체 상태 버전
+        observation_version:   판정에 사용하는 관측 버전
+        assessment_version:    판정 결과 반영 버전
+
+        [관측·판정]
+        hardware:              속도·최신 IMU 및 수집 상태
+        perception:            모델 관측 및 추론 처리 상태
+        assessment:            마지막으로 반영한 판정 결과
+
+        [처리 기록]
+        notification_delivery: 마지막 알림 전달 결과
+        output_delivery:       마지막 상태 출력 결과
+        recording_issue:       최근 기록 처리의 실패 사유
+    """
+
     session_id: str
     version: int = 0
     observation_version: int = 0

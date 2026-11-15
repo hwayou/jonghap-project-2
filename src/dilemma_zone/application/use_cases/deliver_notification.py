@@ -19,7 +19,27 @@ from dilemma_zone.domain.values import Judgement, NotificationIntent
 
 
 class DeliverNotificationService(DeliverNotificationPort):
-    """UC-03. 폴링·큐 소비자가 같은 진입점을 호출한다."""
+    """주행상태에 맞는 알림을 전달하고 전달 결과를 기록한다.
+
+    폴링·큐 소비자가 같은 진입점을 호출한다.
+
+    Attributes:
+
+        [데이터 보관]
+        store:        주행상태 및 판정결과 저장소
+
+        [데이터 조회]
+        clock:        앱의 현재 시각
+
+        [알림 전달]
+        notification: 경고·해제·판단불가 알림 전달기
+
+        [정책·설정]
+        policy:       성공한 알림의 반복 전달 정책
+
+        [처리 기록]
+        evidence:     결과 및 실패 로그 기록기
+    """
 
     def __init__(
         self,

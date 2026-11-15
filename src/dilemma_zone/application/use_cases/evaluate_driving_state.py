@@ -28,7 +28,30 @@ from dilemma_zone.domain.values import Judgement, classify_conditions
 
 
 class EvaluateDrivingStateService(EvaluateDrivingStatePort):
-    """UC-02. 외부 계산 결과에 내부 도메인 알림 정책을 적용한다."""
+    """관측을 검증하고 외부 판정 결과에 내부 알림 정책을 적용한다.
+
+    Attributes:
+
+        [데이터 보관]
+        store:               주행상태 및 판정결과 저장소
+
+        [데이터 조회]
+        clock:               앱의 현재 시각
+
+        [판정 실행]
+        algorithm:           정지·통과 조건 판정기
+
+        [정책·설정]
+        notification_policy: 판정 결과에 따른 알림 결정 정책
+        validation:          관측 유효성 및 복구 허용 기준
+        parameters:          판정 계산에 필요한 매개변수
+
+        [처리 기록]
+        evidence:            결과 및 실패 로그 기록기
+
+        [복구 추적]
+        _failure_since:      판단불가가 시작된 주행 맥락·황색 사건·시각
+    """
 
     def __init__(
         self,

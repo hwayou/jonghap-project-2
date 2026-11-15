@@ -16,7 +16,22 @@ from dilemma_zone.application.state import DrivingStateStore, record_evidence
 
 
 class OutputDrivingStateService(OutputDrivingStatePort):
-    """UC-04. 관측·판정 버전을 포함한 한 스냅샷을 출력한다."""
+    """관측·판정 버전을 포함한 주행상태 스냅샷을 출력한다.
+
+    Attributes:
+
+        [데이터 보관]
+        store:       주행상태 및 판정결과 저장소
+
+        [데이터 조회]
+        clock:       앱의 현재 시각
+
+        [상태 출력]
+        output_port: 주행상태 및 현재 유효한 판정 출력기
+
+        [처리 기록]
+        evidence:    결과 및 실패 로그 기록기
+    """
 
     def __init__(
         self,

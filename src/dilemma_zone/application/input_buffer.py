@@ -24,10 +24,42 @@ class BufferSnapshot:
 
 
 class InputBuffer:
-    """Reject new inputs at capacity; never evict frames still needed by a model.
+    """영상·IMU를 보관하고 추론 입력 구성 및 사용 완료를 관리한다.
 
-    Limits and the IMU lookback window are injected, not production defaults.
-    A model must stop using an input before complete() is called for that model.
+    용량 한도에 도달하면 새 입력을 거절하며, 모델이 사용 중인 프레임은 유지한다.
+    용량과 IMU 조회 구간은 생성 시 주입하며, 내장 실차 기준값은 없다.
+    모델은 입력 사용을 마친 뒤 complete()로 완료를 알려야 한다.
+
+    Attributes:
+
+        [입력 식별]
+        session_id:      입력이 속한 세션 ID
+        clock_id:        입력 시각 비교에 사용하는 공통 시계 ID
+        model_ids:       입력을 공유하는 모델 ID 목록
+
+        [버퍼 설정]
+        max_frames:      영상 프레임 보관 한도
+        max_imu_samples: IMU 표본 보관 한도
+        max_in_flight:   동시 처리 입력 수 한도
+        imu_window_ns:   프레임 시각 이전 IMU 조회 구간(ns)
+
+        [데이터 보관]
+        _frames:         입력 순번별 영상 프레임
+        _imu:            시간순 IMU 표본
+
+        [처리 추적]
+        _active:         처리 중인 입력별 사용 미완료 모델 ID 집합
+        _started:        추론을 시작한 입력 순번 집합
+        _done:           모델별 완료 경계 이후의 완료된 입력 순번 집합
+        _released:       모델별 연속 사용 완료 경계
+        _next_sequence:  다음 프레임에 부여할 입력 순번
+
+        [중복·순서 검사]
+        _last_frame:     마지막으로 수용한 프레임의 메타데이터
+        _last_imu:       마지막으로 수용한 IMU 표본의 메타데이터
+
+        [동시 접근 제어]
+        _lock:           입력 보관·확보·완료 처리 잠금
     """
 
     def __init__(

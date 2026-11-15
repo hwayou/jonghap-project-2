@@ -15,6 +15,14 @@ T = TypeVar("T")
 
 
 class ObservationValidator:
+    """판정에 사용할 관측의 세션·시각·값을 검증한다.
+
+    Attributes:
+
+        [정책·설정]
+        policy: 관측 유효성 검증 기준
+    """
+
     def __init__(self, policy: ValidationPolicy) -> None:
         self.policy = policy
 
