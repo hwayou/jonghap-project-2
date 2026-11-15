@@ -2,19 +2,25 @@
 
 ## 앱 코어
 
-수집, 판정·상태 갱신, 알림 전달, 상태 출력의 네 유스케이스가 하나의 불변 주행상태 뷰모델을 사용합니다. 관측과 딜레마존 계산은 아웃바운드 포트로 연결하고, 정지·통과 결과를 경고 여부로 바꾸는 알림 정책은 내부 도메인 로직으로 둡니다.
+수집, 판정·상태 갱신, 알림 전달, 상태 출력의 네 유스케이스가 하나의 불변 주행상태(`DrivingState`)를 사용합니다. 관측과 딜레마존 계산은 아웃바운드 포트로 연결하고, 정지·통과 결과를 경고 여부로 바꾸는 알림 정책은 내부 도메인 로직으로 둡니다. 이 상태는 화면 표현용 ViewModel과 구분합니다.
 
 | 위치 | 책임 |
 | --- | --- |
 | [설계 문서](docs/application-design.md) | 경계·유스케이스·관측과 판정 계약·미정 정책 |
-| [application/ports.py](src/dilemma_zone/application/ports.py) | 네 인바운드 포트와 관측·판정·알림·출력·기록 아웃바운드 포트 |
-| [application/models.py](src/dilemma_zone/application/models.py) | 앱 소유 관측·판정 계약과 불변 뷰모델 |
-| [application/collection.py](src/dilemma_zone/application/collection.py) | UC-01: 관측 조회·부분 갱신. 판정 포트·알림 정책에 의존하지 않음 |
-| [application/evaluation.py](src/dilemma_zone/application/evaluation.py) | UC-02: 입력 검증, 외부 판정 포트·내부 알림 정책 호출, 결과 반영 |
-| [application/delivery.py](src/dilemma_zone/application/delivery.py) | UC-03·04: 알림·출력 전달과 처리 결과 기록 |
-| [domain/notification.py](src/dilemma_zone/domain/notification.py) | 정지·통과 네 조합과 판단불가를 요구 알림 상태로 변환 |
+| [application/ports/inbound.py](src/dilemma_zone/application/ports/inbound.py) | 런타임이 호출하고 네 유스케이스가 구현하는 진입점 |
+| [application/ports/outbound.py](src/dilemma_zone/application/ports/outbound.py) | 앱이 호출하고 외부 어댑터가 구현하는 관측·판정·알림·출력·기록 계약 |
+| [application/contracts.py](src/dilemma_zone/application/contracts.py) | 앱 소유 관측·판정·전달 계약과 불변 주행상태 스냅샷 |
+| [application/state.py](src/dilemma_zone/application/state.py) | `DrivingStateStore`의 상태 보관·스냅샷·버전 갱신 |
+| [application/observation_validation.py](src/dilemma_zone/application/observation_validation.py) | 관측의 세션·시계·유효기간·수치 검증 |
+| [use_cases/collect_driving_state.py](src/dilemma_zone/application/use_cases/collect_driving_state.py) | UC-01: 관측 조회·부분 갱신. 판정 포트·알림 정책에 의존하지 않음 |
+| [use_cases/evaluate_driving_state.py](src/dilemma_zone/application/use_cases/evaluate_driving_state.py) | UC-02: 관측 검증, 외부 판정 포트·내부 알림 정책 호출, 결과 반영 |
+| [use_cases/deliver_notification.py](src/dilemma_zone/application/use_cases/deliver_notification.py) | UC-03: 알림 전달·반복 제어와 처리 결과 기록 |
+| [use_cases/output_driving_state.py](src/dilemma_zone/application/use_cases/output_driving_state.py) | UC-04: 상태 출력과 처리 결과 기록 |
+| [domain/notification_policy.py](src/dilemma_zone/domain/notification_policy.py) | 정지·통과 네 조합과 판단불가를 요구 알림 상태로 변환 |
+| [adapters/inbound/runtime.py](src/dilemma_zone/adapters/inbound/runtime.py) | 인바운드 포트를 통해 네 유스케이스 실행 |
+| [adapters/outbound/](src/dilemma_zone/adapters/outbound/) | 실제 관측·알고리즘·장치 어댑터를 추가할 위치 |
 | [adapters/simulation.py](src/dilemma_zone/adapters/simulation.py) | 시험 입력·시각·판정 결과 주입, 메모리 알림·출력·근거 어댑터 |
-| [demo.py](src/dilemma_zone/demo.py) | 구현체 생성·주입과 네 판정 조합의 실행 예제 |
+| [bootstrap.py](src/dilemma_zone/bootstrap.py) | 구현체 생성·주입과 네 판정 조합의 실행 예제 |
 
 ### 실행과 검증
 
@@ -22,7 +28,7 @@ Python 3.12 이상을 사용합니다. 앱과 unittest 실행에는 외부 패�
 
 ```bash
 # synthetic 관측과 주입한 판정 결과로 네 조합 실행
-PYTHONPATH=src python3 -B -m dilemma_zone.demo
+PYTHONPATH=src python3 -B -m dilemma_zone.bootstrap
 
 # 정책·유스케이스·실패·버전·동시 호출 검증
 PYTHONPATH=src python3 -B -m unittest discover -s tests -v
@@ -43,7 +49,7 @@ mypy src tests
 - **판정 주입:** `EvaluateDilemmaZonePort`는 정지·통과 조건을 반환합니다. 앱 코어에는 정지거리 수식이나 추론 모델을 구현하지 않았습니다. 데모 알고리즘은 지정한 결과만 반환합니다.
 - **버전 대응:** 관측 버전과 판정 버전을 구분합니다. 판정 중 새 관측이 들어오면 과거 결과를 최신 상태에 반영하지 않고 근거에 남깁니다. 판정 대기·만료 시 알림·출력에서 이전 판정을 유효한 결과로 사용하지 않습니다.
 - **알림 전달:** 같은 접근·신호 사건·알림 상태의 성공한 전달은 주입한 반복 정책으로 제어합니다. 실패 재시도에는 같은 `delivery_key`를 사용하며, 어댑터가 이를 중복 제거에 사용합니다. 판단불가는 별도 상태로 전달하고 실제 표현은 어댑터에서 정합니다.
-- **상태·기록:** 각 유스케이스는 독립적으로 호출할 수 있습니다. 뷰모델은 메모리에 보관하고, 외부 호출 동안 상태 잠금을 유지하지 않습니다. 판정·알림·출력·근거 기록의 실패를 구분합니다.
+- **상태·기록:** 각 유스케이스는 독립적으로 호출할 수 있습니다. 주행상태는 메모리에 보관하고, 외부 호출 동안 상태 잠금을 유지하지 않습니다. 판정·알림·출력·근거 기록의 실패를 구분합니다. 전달 계약의 `state_version`은 처리에 사용한 전체 주행상태 버전입니다.
 
 ### 후속 확정 범위
 

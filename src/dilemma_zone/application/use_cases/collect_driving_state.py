@@ -2,15 +2,16 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import TypeVar
 
-from .models import (
+from dilemma_zone.application.contracts import (
     DrivingObservations,
-    DrivingStateViewModel,
+    DrivingState,
     EvidenceRecord,
     Issue,
     MotionObservations,
     Observation,
 )
-from .ports import (
+from dilemma_zone.application.ports.inbound import CollectDrivingStatePort
+from dilemma_zone.application.ports.outbound import (
     ClockPort,
     EvidencePort,
     ReadDirectionPort,
@@ -19,18 +20,18 @@ from .ports import (
     ReadSignalTimingPort,
     ReadSpeedObservationPort,
 )
-from .viewmodel import ViewModelStore, record_evidence
+from dilemma_zone.application.state import DrivingStateStore, record_evidence
 
 T = TypeVar("T")
 
 
-class CollectDrivingStateService:
+class CollectDrivingStateService(CollectDrivingStatePort):
     """UC-01. 수집·형식 경계만 담당하며 판정 포트·알림 정책을 알지 못한다."""
 
     def __init__(
         self,
         *,
-        store: ViewModelStore,
+        store: DrivingStateStore,
         clock: ClockPort,
         direction: ReadDirectionPort,
         speed: ReadSpeedObservationPort,
@@ -74,7 +75,7 @@ class CollectDrivingStateService:
                 return previous
         return current
 
-    def collect(self) -> DrivingStateViewModel:
+    def collect(self) -> DrivingState:
         with self.store.collection_lock:
             previous = self.store.snapshot().observations
             issues: list[Issue] = []

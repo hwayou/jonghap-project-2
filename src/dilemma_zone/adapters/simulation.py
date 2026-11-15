@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from dataclasses import replace
 
-from dilemma_zone.application.models import (
+from dilemma_zone.application.contracts import (
     DilemmaZoneInput,
     DilemmaZoneResult,
     DrivingContext,

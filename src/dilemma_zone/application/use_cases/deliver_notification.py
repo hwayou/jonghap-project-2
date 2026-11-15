@@ -1,27 +1,30 @@
 from hashlib import sha256
 from uuid import uuid4
 
-from dilemma_zone.domain.values import Judgement, NotificationIntent
-
-from .models import (
+from dilemma_zone.application.contracts import (
     DeliveryPolicy,
     DeliveryReceipt,
     EvidenceRecord,
     Issue,
     NotificationRequest,
-    OutputRequest,
 )
-from .ports import ClockPort, EvidencePort, NotificationPort, OutputPort
-from .viewmodel import ViewModelStore, record_evidence
+from dilemma_zone.application.ports.inbound import DeliverNotificationPort
+from dilemma_zone.application.ports.outbound import (
+    ClockPort,
+    EvidencePort,
+    NotificationPort,
+)
+from dilemma_zone.application.state import DrivingStateStore, record_evidence
+from dilemma_zone.domain.values import Judgement, NotificationIntent
 
 
-class DeliverNotificationService:
+class DeliverNotificationService(DeliverNotificationPort):
     """UC-03. 폴링·큐 소비자가 같은 진입점을 호출한다."""
 
     def __init__(
         self,
         *,
-        store: ViewModelStore,
+        store: DrivingStateStore,
         clock: ClockPort,
         notification: NotificationPort,
         policy: DeliveryPolicy,
@@ -95,7 +98,7 @@ class DeliverNotificationService:
                 delivery_key=delivery_key,
                 semantic_key=semantic_key,
                 requested_at=now,
-                viewmodel_version=state.version,
+                state_version=state.version,
                 assessment_version=state.assessment_version,
                 context=state.observations.context,
                 judgement=judgement,
@@ -116,7 +119,7 @@ class DeliverNotificationService:
             receipt = DeliveryReceipt(
                 delivery_key=delivery_key,
                 semantic_key=semantic_key,
-                viewmodel_version=state.version,
+                state_version=state.version,
                 assessment_version=state.assessment_version,
                 processed_at=self.clock.now(),
                 success=not failure,
@@ -128,61 +131,6 @@ class DeliverNotificationService:
                 self.evidence,
                 EvidenceRecord(
                     operation="notify",
-                    recorded_at=receipt.processed_at,
-                    snapshot=self.store.snapshot(),
-                    issues=failure,
-                ),
-            )
-            return receipt
-
-
-class OutputDrivingStateService:
-    """UC-04. 관측·판정 버전을 포함한 한 스냅샷을 출력한다."""
-
-    def __init__(
-        self,
-        *,
-        store: ViewModelStore,
-        clock: ClockPort,
-        output: OutputPort,
-        evidence: EvidencePort,
-    ) -> None:
-        self.store = store
-        self.clock = clock
-        self.output_port = output
-        self.evidence = evidence
-
-    def output(self) -> DeliveryReceipt:
-        with self.store.output_lock:
-            state = self.store.snapshot()
-            now = self.clock.now()
-            request = OutputRequest(
-                requested_at=now,
-                snapshot=state,
-                current_assessment=state.current_assessment(now),
-            )
-            failure: tuple[Issue, ...] = ()
-            try:
-                self.output_port.output(request)
-            except Exception as exc:
-                failure = (
-                    Issue(code="output_failed", detail=str(exc) or type(exc).__name__),
-                )
-            receipt = DeliveryReceipt(
-                delivery_key=uuid4().hex,
-                semantic_key=str(state.version),
-                viewmodel_version=state.version,
-                assessment_version=state.assessment_version,
-                processed_at=self.clock.now(),
-                success=not failure,
-                issues=failure,
-            )
-            self.store.record_delivery(receipt, notification=False)
-            record_evidence(
-                self.store,
-                self.evidence,
-                EvidenceRecord(
-                    operation="output",
                     recorded_at=receipt.processed_at,
                     snapshot=self.store.snapshot(),
                     issues=failure,

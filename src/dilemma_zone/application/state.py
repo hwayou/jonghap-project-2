@@ -1,32 +1,34 @@
+"""공유 주행상태의 보관·버전 관리와 처리 결과 반영."""
+
 from dataclasses import replace
 from threading import RLock
 
-from .models import (
+from .contracts import (
     Assessment,
     DeliveryReceipt,
     DrivingObservations,
-    DrivingStateViewModel,
+    DrivingState,
     EvidenceRecord,
     Issue,
     TimePoint,
 )
-from .ports import EvidencePort
+from .ports.outbound import EvidencePort
 
 
-class ViewModelStore:
+class DrivingStateStore:
     """불변 스냅샷을 게시한다. 외부 포트 호출 중에는 상태 잠금을 잡지 않는다."""
 
     def __init__(self, session_id: str) -> None:
         if not session_id.strip():
             raise ValueError("a session ID is required")
-        self._state = DrivingStateViewModel(session_id=session_id)
+        self._state = DrivingState(session_id=session_id)
         self._lock = RLock()
         self.collection_lock = RLock()
         self.evaluation_lock = RLock()
         self.notification_lock = RLock()
         self.output_lock = RLock()
 
-    def snapshot(self) -> DrivingStateViewModel:
+    def snapshot(self) -> DrivingState:
         with self._lock:
             return self._state
 
@@ -35,7 +37,7 @@ class ViewModelStore:
         observations: DrivingObservations,
         at: TimePoint,
         issues: tuple[Issue, ...],
-    ) -> DrivingStateViewModel:
+    ) -> DrivingState:
         with self._lock:
             s = self._state
             changed = observations != s.observations
@@ -93,7 +95,7 @@ class ViewModelStore:
 
 
 def record_evidence(
-    store: ViewModelStore, port: EvidencePort, record: EvidenceRecord
+    store: DrivingStateStore, port: EvidencePort, record: EvidenceRecord
 ) -> None:
     try:
         port.record(record)

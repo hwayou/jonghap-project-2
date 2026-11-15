@@ -2,6 +2,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError, replace
 
+from dilemma_zone.adapters.inbound.runtime import DrivingRuntime
 from dilemma_zone.adapters.simulation import (
     InjectedDecisionAlgorithm,
     ManualClock,
@@ -11,13 +12,7 @@ from dilemma_zone.adapters.simulation import (
     ReplayObservations,
     synthetic_observations,
 )
-from dilemma_zone.application.collection import CollectDrivingStateService
-from dilemma_zone.application.delivery import (
-    DeliverNotificationService,
-    OutputDrivingStateService,
-)
-from dilemma_zone.application.evaluation import EvaluateDrivingStateService
-from dilemma_zone.application.models import (
+from dilemma_zone.application.contracts import (
     DeliveryPolicy,
     DilemmaParameters,
     DilemmaZoneInput,
@@ -30,8 +25,20 @@ from dilemma_zone.application.models import (
     TimePoint,
     ValidationPolicy,
 )
-from dilemma_zone.application.viewmodel import ViewModelStore
-from dilemma_zone.domain.notification import NotificationPolicy
+from dilemma_zone.application.state import DrivingStateStore
+from dilemma_zone.application.use_cases.collect_driving_state import (
+    CollectDrivingStateService,
+)
+from dilemma_zone.application.use_cases.deliver_notification import (
+    DeliverNotificationService,
+)
+from dilemma_zone.application.use_cases.evaluate_driving_state import (
+    EvaluateDrivingStateService,
+)
+from dilemma_zone.application.use_cases.output_driving_state import (
+    OutputDrivingStateService,
+)
+from dilemma_zone.domain.notification_policy import NotificationPolicy
 from dilemma_zone.domain.values import (
     Judgement,
     NotificationIntent,
@@ -66,7 +73,7 @@ class ApplicationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.clock = ManualClock(TimePoint(clock_id="test-clock", ns=2_000_000_000))
         self.sources = ReplayObservations(synthetic_observations(self.clock.now()))
-        self.store = ViewModelStore("test-session")
+        self.store = DrivingStateStore("test-session")
         self.evidence = MemoryEvidence()
         self.notifications = MemoryNotifications()
         self.display = MemoryOutput()
@@ -135,6 +142,27 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(state.assessment_version, 0)
         self.assertEqual(state.observations, self.sources.current)
         self.assertEqual(self.sources.selected_contexts[-1], state.observations.context)
+
+    def test_runtime_delivers_and_outputs_the_collected_assessment(self) -> None:
+        runtime = DrivingRuntime(
+            collector=self.collector,
+            evaluator=self.evaluator,
+            notifier=self.notifier,
+            output=self.output,
+        )
+        runtime.run_once()
+
+        state = self.store.snapshot()
+        assessment = present(state.current_assessment(self.clock.now()))
+        self.assertEqual(assessment.judgement, Judgement.STOP_ONLY)
+        self.assertEqual(self.notifications.requests[-1].assessment, assessment)
+        self.assertEqual(self.display.requests[-1].current_assessment, assessment)
+        self.assertTrue(present(state.notification_delivery).success)
+        self.assertTrue(present(state.output_delivery).success)
+        self.assertEqual(
+            [record.operation for record in self.evidence.records],
+            ["collect", "evaluate", "notify", "output"],
+        )
 
     def test_all_four_conditions_pass_through_external_port_and_internal_policy(
         self,

@@ -1,7 +1,8 @@
-"""PYTHONPATH=src python3 -B -m dilemma_zone.demo: 시험값으로 네 조합의 전체 흐름 실행."""
+"""PYTHONPATH=src python3 -B -m dilemma_zone.bootstrap: 시험값으로 네 조합의 전체 흐름 실행."""
 
 import json
 
+from dilemma_zone.adapters.inbound.runtime import DrivingRuntime
 from dilemma_zone.adapters.simulation import (
     InjectedDecisionAlgorithm,
     ManualClock,
@@ -11,26 +12,32 @@ from dilemma_zone.adapters.simulation import (
     ReplayObservations,
     synthetic_observations,
 )
-from dilemma_zone.application.collection import CollectDrivingStateService
-from dilemma_zone.application.delivery import (
-    DeliverNotificationService,
-    OutputDrivingStateService,
-)
-from dilemma_zone.application.evaluation import EvaluateDrivingStateService
-from dilemma_zone.application.models import (
+from dilemma_zone.application.contracts import (
     DeliveryPolicy,
     DilemmaParameters,
     TimePoint,
     ValidationPolicy,
 )
-from dilemma_zone.application.viewmodel import ViewModelStore
-from dilemma_zone.domain.notification import NotificationPolicy
+from dilemma_zone.application.state import DrivingStateStore
+from dilemma_zone.application.use_cases.collect_driving_state import (
+    CollectDrivingStateService,
+)
+from dilemma_zone.application.use_cases.deliver_notification import (
+    DeliverNotificationService,
+)
+from dilemma_zone.application.use_cases.evaluate_driving_state import (
+    EvaluateDrivingStateService,
+)
+from dilemma_zone.application.use_cases.output_driving_state import (
+    OutputDrivingStateService,
+)
+from dilemma_zone.domain.notification_policy import NotificationPolicy
 
 
 def main() -> None:
     clock = ManualClock(TimePoint(clock_id="test-clock", ns=2_000_000_000))
     sources = ReplayObservations(synthetic_observations(clock.now()))
-    store = ViewModelStore("test-session")
+    store = DrivingStateStore("test-session")
     evidence = MemoryEvidence()
     notifications = MemoryNotifications()
     display = MemoryOutput()
@@ -77,7 +84,9 @@ def main() -> None:
     output = OutputDrivingStateService(
         store=store, clock=clock, output=display, evidence=evidence
     )
-    collector.collect()
+    runtime = DrivingRuntime(
+        collector=collector, evaluator=evaluator, notifier=notifier, output=output
+    )
     for can_stop, can_pass in (
         (True, False),
         (False, True),
@@ -85,9 +94,9 @@ def main() -> None:
         (False, False),
     ):
         algorithm.can_stop, algorithm.can_pass = can_stop, can_pass
-        state = evaluator.evaluate()
-        receipt = notifier.deliver()
-        output.output()
+        runtime.run_once()
+        state = store.snapshot()
+        receipt = state.notification_delivery
         assert state.assessment is not None
         print(
             json.dumps(

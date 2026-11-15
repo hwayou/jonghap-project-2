@@ -1,3 +1,5 @@
+"""앱이 소유하는 관측·판정·전달 계약과 불변 주행상태 스냅샷."""
+
 from dataclasses import dataclass, field
 from enum import StrEnum
 from math import isfinite
@@ -240,7 +242,7 @@ class Assessment:
 class DeliveryReceipt:
     delivery_key: str
     semantic_key: str
-    viewmodel_version: int
+    state_version: int
     assessment_version: int
     processed_at: TimePoint
     success: bool
@@ -248,7 +250,7 @@ class DeliveryReceipt:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class DrivingStateViewModel:
+class DrivingState:
     session_id: str
     version: int = 0
     observation_version: int = 0
@@ -278,7 +280,7 @@ class NotificationRequest:
     delivery_key: str
     semantic_key: str
     requested_at: TimePoint
-    viewmodel_version: int
+    state_version: int
     assessment_version: int
     context: DrivingContext | None
     judgement: Judgement
@@ -290,7 +292,7 @@ class NotificationRequest:
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OutputRequest:
     requested_at: TimePoint
-    snapshot: DrivingStateViewModel
+    snapshot: DrivingState
     current_assessment: Assessment | None
 
 
@@ -298,6 +300,6 @@ class OutputRequest:
 class EvidenceRecord:
     operation: Literal["collect", "evaluate", "notify", "output"]
     recorded_at: TimePoint
-    snapshot: DrivingStateViewModel
+    snapshot: DrivingState
     issues: tuple[Issue, ...] = ()
     assessment: Assessment | None = None
