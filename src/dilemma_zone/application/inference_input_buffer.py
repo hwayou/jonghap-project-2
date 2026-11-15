@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from threading import RLock
 
 from .contracts import (
-    ImageFrame,
+    CameraFrame,
     ImuSample,
     Issue,
     ModelInput,
@@ -24,7 +24,7 @@ class BufferSnapshot:
 
 
 class InferenceInputBuffer:
-    """영상·IMU를 보관하고 추론 입력 구성 및 사용 완료를 관리한다.
+    """RGB·depth 묶음과 IMU를 보관하고 추론 입력 구성 및 사용 완료를 관리한다.
 
     용량 한도에 도달하면 새 입력을 거절하며, 모델이 사용 중인 프레임은 유지한다.
     용량과 IMU 조회 구간은 생성 시 주입하며, 내장 실차 기준값은 없다.
@@ -44,7 +44,7 @@ class InferenceInputBuffer:
         imu_window_ns:   프레임 시각 이전 IMU 조회 구간(ns)
 
         [데이터 보관]
-        _frames:         입력 순번별 영상 프레임
+        _frames:         입력 순번별 RGB·depth 프레임 묶음
         _imu:            시간순 IMU 표본
 
         [처리 추적]
@@ -94,7 +94,7 @@ class InferenceInputBuffer:
         self.max_in_flight = max_in_flight
         self.imu_window_ns = imu_window_ns
         self._lock = RLock()
-        self._frames: dict[int, ImageFrame] = {}
+        self._frames: dict[int, CameraFrame] = {}
         self._imu: deque[ImuSample] = deque()
         self._active: dict[int, set[str]] = {}
         self._started: set[int] = set()

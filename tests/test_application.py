@@ -16,13 +16,13 @@ from dilemma_zone.adapters.simulation import (
     synthetic_observations,
 )
 from dilemma_zone.application.contracts import (
+    CameraFrame,
     DeliveryPolicy,
     DilemmaParameters,
     DilemmaZoneInput,
     DilemmaZoneResult,
     DrivingObservations,
     DrivingState,
-    ImageFrame,
     ImuSample,
     Issue,
     ModelInput,
@@ -490,7 +490,7 @@ class ApplicationTests(unittest.TestCase):
         """DZ-AT-09."""
 
         class NoNewInputs:
-            def read_frames(self) -> tuple[ImageFrame, ...]:
+            def read_frames(self) -> tuple[CameraFrame, ...]:
                 return ()
 
             def read_samples(self) -> tuple[ImuSample, ...]:

@@ -2,6 +2,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError, replace
 from threading import Event
+from typing import cast
 
 from dilemma_zone.adapters.simulation import (
     InjectedModel,
@@ -14,12 +15,14 @@ from dilemma_zone.adapters.simulation import (
     synthetic_observations,
 )
 from dilemma_zone.application.contracts import (
-    ImageFrame,
+    CameraFrame,
+    DepthImage,
     ImuSample,
     ModelInput,
     ModelResult,
     ObservationMeta,
     PerceptionObservations,
+    RgbImage,
     SensorInputs,
     SignalColor,
     TimePoint,
@@ -46,12 +49,15 @@ def meta(name: str, ns: int) -> ObservationMeta:
         aligned_at=at,
         received_at=at,
         origin="synthetic",
+        calibration_id="test-camera-v1",
     )
 
 
-def frame(sequence: int, ns: int) -> ImageFrame:
-    return ImageFrame(
-        meta=meta(f"frame-{sequence}", ns), data=b"frame", encoding="test"
+def frame(sequence: int, ns: int) -> CameraFrame:
+    return CameraFrame(
+        meta=meta(f"frame-{sequence}", ns),
+        rgb=RgbImage(data=b"\x00\x00\x00", encoding="rgb8", width=1, height=1),
+        depth=DepthImage(data=b"\xe8\x03", width=1, height=1, scale_m=0.001),
     )
 
 
@@ -63,7 +69,9 @@ def imu(sequence: int, ns: int) -> ImuSample:
     )
 
 
-def buffer(*, max_frames: int = 4, max_imu: int = 8, active: int = 2) -> InferenceInputBuffer:
+def buffer(
+    *, max_frames: int = 4, max_imu: int = 8, active: int = 2
+) -> InferenceInputBuffer:
     return InferenceInputBuffer(
         session_id="session",
         clock_id="clock",
@@ -73,6 +81,53 @@ def buffer(*, max_frames: int = 4, max_imu: int = 8, active: int = 2) -> Inferen
         max_in_flight=active,
         imu_window_ns=10,
     )
+
+
+class CameraFrameTests(unittest.TestCase):
+    def test_depth_must_use_the_rgb_image_dimensions(self) -> None:
+        rgb = RgbImage(data=b"\x00" * 6, encoding="rgb8", width=2, height=1)
+        depth = DepthImage(data=b"\x00" * 4, width=1, height=2, scale_m=0.001)
+        with self.assertRaisesRegex(ValueError, "aligned"):
+            CameraFrame(meta=meta("frame", 100), rgb=rgb, depth=depth)
+
+    def test_rgb_and_depth_are_required(self) -> None:
+        pair = frame(1, 100)
+        with self.assertRaisesRegex(ValueError, "RGB and depth"):
+            replace(pair, depth=cast(DepthImage, None))
+        with self.assertRaisesRegex(ValueError, "RGB and depth"):
+            replace(pair, rgb=cast(RgbImage, None))
+
+    def test_calibration_reference_is_required(self) -> None:
+        pair = frame(1, 100)
+        for calibration_id in (None, "", " "):
+            with self.subTest(calibration_id=calibration_id):
+                with self.assertRaisesRegex(ValueError, "calibration"):
+                    replace(
+                        pair, meta=replace(pair.meta, calibration_id=calibration_id)
+                    )
+
+    def test_depth_bytes_must_match_the_pixel_count(self) -> None:
+        depth = frame(1, 100).depth
+        for data in (b"", b"\x00", b"\x00" * 4, bytearray(b"\x00\x00")):
+            with self.subTest(data=data):
+                with self.assertRaisesRegex(ValueError, "uint16"):
+                    replace(depth, data=cast(bytes, data))
+
+    def test_depth_scale_must_be_finite_and_positive(self) -> None:
+        depth = frame(1, 100).depth
+        for scale_m in (0.0, -1.0, float("nan"), float("inf"), True):
+            with self.subTest(scale_m=scale_m):
+                with self.assertRaisesRegex(ValueError, "scale"):
+                    replace(depth, scale_m=scale_m)
+
+    def test_invalid_depth_pixels_are_preserved_for_the_distance_adapter(self) -> None:
+        depth = DepthImage(data=b"\x00\x00", width=1, height=1, scale_m=0.001)
+        pair = replace(frame(1, 100), depth=depth)
+        self.assertEqual(pair.depth.data, b"\x00\x00")
+
+    def test_rgb8_bytes_must_match_the_pixel_count(self) -> None:
+        with self.assertRaisesRegex(ValueError, "three-channel"):
+            RgbImage(data=b"\x00", encoding="rgb8", width=1, height=1)
 
 
 class InferenceInputBufferTests(unittest.TestCase):
@@ -183,11 +238,7 @@ class InferenceInputBufferTests(unittest.TestCase):
                 issues = b.append(
                     SensorInputs(
                         frames=(
-                            ImageFrame(
-                                meta=bad,
-                                data=b"bad",
-                                encoding="test",
-                            ),
+                            replace(frame(2, 110), meta=bad),
                         )
                     ),
                     self.now,
@@ -197,8 +248,14 @@ class InferenceInputBufferTests(unittest.TestCase):
 
     def test_shared_frame_is_immutable(self) -> None:
         f = frame(1, 100)
-        with self.assertRaises(FrozenInstanceError):
-            f.__setattr__("data", b"changed")
+        for obj, name, value in (
+            (f, "rgb", f.rgb),
+            (f.rgb, "data", b"changed"),
+            (f.depth, "data", b"changed"),
+        ):
+            with self.subTest(component=type(obj).__name__):
+                with self.assertRaises(FrozenInstanceError):
+                    obj.__setattr__(name, value)
 
     def test_imu_capacity_does_not_evict_inputs_needed_by_an_active_model(self) -> None:
         b = buffer(max_imu=1)
@@ -259,7 +316,7 @@ class InputPipelineTests(unittest.TestCase):
 
     def test_camera_failure_still_collects_imu_and_speed(self) -> None:
         class FailingCamera:
-            def read_frames(self) -> tuple[ImageFrame, ...]:
+            def read_frames(self) -> tuple[CameraFrame, ...]:
                 raise OSError("camera disconnected")
 
         self.collector.camera_reader = FailingCamera()
@@ -274,6 +331,27 @@ class InputPipelineTests(unittest.TestCase):
             )
         )
         self.assertEqual(self.evidence.records[-1].issues, state.hardware.issues)
+
+    def test_rgb_without_depth_is_rejected_before_buffering(self) -> None:
+        rgb = frame(1, 100).rgb
+
+        class RgbOnlyCamera:
+            def read_frames(self) -> tuple[CameraFrame, ...]:
+                return (cast(CameraFrame, rgb),)
+
+        self.collector.camera_reader = RgbOnlyCamera()
+        state = self.collector.collect()
+        self.inferencer.infer()
+        self.assertEqual(self.buffer.snapshot().frame_sequences, ())
+        self.assertIsNotNone(state.hardware.latest_imu)
+        self.assertEqual(state.hardware.speed, self.sources.current.speed)
+        self.assertTrue(all(not model.calls for model in self.models.values()))
+        self.assertTrue(
+            any(
+                issue.code == "collection_failed" and "camera:" in issue.detail
+                for issue in state.hardware.issues
+            )
+        )
 
     def test_imu_failure_keeps_camera_frames_until_imu_recovers(self) -> None:
         class FailingImu:
@@ -303,7 +381,7 @@ class InputPipelineTests(unittest.TestCase):
 
     def test_no_new_camera_frames_still_collects_imu(self) -> None:
         class EmptyCamera:
-            def read_frames(self) -> tuple[ImageFrame, ...]:
+            def read_frames(self) -> tuple[CameraFrame, ...]:
                 return ()
 
         self.collector.camera_reader = EmptyCamera()
@@ -331,9 +409,13 @@ class InputPipelineTests(unittest.TestCase):
         one, two = (self.models[name].calls[-1] for name in ("model-1", "model-2"))
         self.assertIs(one, two)
         self.assertIs(one.frame, two.frame)
+        self.assertIs(one.frame.rgb, two.frame.rgb)
+        self.assertIs(one.frame.depth, two.frame.depth)
+        self.assertEqual(one.frame.depth.scale_m, 0.001)
+        self.assertEqual(one.frame.meta.calibration_id, "synthetic-camera-v1")
         self.assertEqual(len(state.perception.results), 2)
         self.assertIs(state.hardware, hardware)
-        self.assertNotIn("synthetic-frame", repr(state))
+        self.assertNotIn("CameraFrame", repr(state))
         self.assertEqual(self.buffer.snapshot().frame_sequences, ())
 
     def test_no_new_input_does_not_call_models_or_republish_state(self) -> None:

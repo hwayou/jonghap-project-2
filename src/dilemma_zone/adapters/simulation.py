@@ -4,12 +4,13 @@ from collections.abc import Callable
 from dataclasses import replace
 
 from dilemma_zone.application.contracts import (
+    CameraFrame,
+    DepthImage,
     DilemmaZoneInput,
     DilemmaZoneResult,
     DrivingContext,
     DrivingObservations,
     EvidenceRecord,
-    ImageFrame,
     ImuSample,
     Issue,
     ModelInput,
@@ -21,6 +22,7 @@ from dilemma_zone.application.contracts import (
     ObservationMeta,
     OutputRequest,
     PerceptionObservations,
+    RgbImage,
     SignalColor,
     SignalState,
     SignalTiming,
@@ -76,12 +78,24 @@ class _SyntheticSensor:
 
 
 class SyntheticCamera(_SyntheticSensor):
-    def read_frames(self) -> tuple[ImageFrame, ...]:
+    def read_frames(self) -> tuple[CameraFrame, ...]:
         return (
-            ImageFrame(
-                meta=self._next_meta("frame"),
-                data=b"synthetic-frame",
-                encoding="test",
+            CameraFrame(
+                meta=replace(
+                    self._next_meta("frame"), calibration_id="synthetic-camera-v1"
+                ),
+                rgb=RgbImage(
+                    data=b"\x00\x00\x00" * 4,
+                    encoding="rgb8",
+                    width=2,
+                    height=2,
+                ),
+                depth=DepthImage(
+                    data=b"\xe8\x03" * 4,
+                    width=2,
+                    height=2,
+                    scale_m=0.001,
+                ),
             ),
         )
 

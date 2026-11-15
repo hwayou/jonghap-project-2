@@ -1,9 +1,9 @@
 """UC-01A: acquisition never waits for a model or changes perception state."""
 
 from dilemma_zone.application.contracts import (
+    CameraFrame,
     DrivingState,
     EvidenceRecord,
-    ImageFrame,
     ImuSample,
     Issue,
     Observation,
@@ -33,7 +33,7 @@ class CollectHardwareService(CollectHardwarePort):
 
         [데이터 조회]
         app_clock:              앱의 현재 시각
-        camera_reader:          카메라 프레임 리더
+        camera_reader:          RGB·depth 프레임 리더
         imu_reader:             IMU 리더
         vehicle_speed_reader:   자차 현재 속도 리더
 
@@ -85,11 +85,11 @@ class CollectHardwareService(CollectHardwarePort):
             imu_samples=self._read_imu_samples(issues),
         )
 
-    def _read_camera_frames(self, issues: list[Issue]) -> tuple[ImageFrame, ...]:
+    def _read_camera_frames(self, issues: list[Issue]) -> tuple[CameraFrame, ...]:
         try:
             frames = self.camera_reader.read_frames()
             if not isinstance(frames, tuple) or any(
-                not isinstance(frame, ImageFrame) for frame in frames
+                not isinstance(frame, CameraFrame) for frame in frames
             ):
                 raise ValueError("camera provider returned invalid frames")
             return frames
