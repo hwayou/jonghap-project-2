@@ -122,16 +122,18 @@ class InjectedModel:
         self.calls: list[ModelInput] = []
         self.on_infer: Callable[[ModelInput], None] | None = None
 
-    def infer(self, request: ModelInput) -> ModelResult:
-        self.calls.append(request)
+    def infer(self, model_input: ModelInput) -> ModelResult:
+        self.calls.append(model_input)
         if self.on_infer is not None:
-            self.on_infer(request)
+            self.on_infer(model_input)
         return ModelResult(
             model_id=self.model_id,
             model_version="injected-model-v1",
-            input_sequence=request.sequence,
-            frame_id=request.frame.meta.record_id,
-            input_at=request.frame.meta.aligned_at or request.frame.meta.source_at,
+            input_sequence=model_input.sequence,
+            frame_id=model_input.frame.meta.record_id,
+            input_at=(
+                model_input.frame.meta.aligned_at or model_input.frame.meta.source_at
+            ),
             observations=self.observations(),
         )
 

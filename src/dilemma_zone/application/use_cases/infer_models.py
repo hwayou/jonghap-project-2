@@ -11,6 +11,7 @@ from dilemma_zone.application.contracts import (
     MotionObservations,
     Observation,
     PerceptionObservations,
+    TimePoint,
 )
 from dilemma_zone.application.inference_input_buffer import InferenceInputBuffer
 from dilemma_zone.application.ports.inbound import InferModelsPort
@@ -62,12 +63,93 @@ class InferModelsService(InferModelsPort):
         self.models = dict(models)
         self.evidence = evidence
 
-    def _check(self, result: ModelResult, model_id: str, request: ModelInput) -> None:
-        at = request.frame.meta.aligned_at or request.frame.meta.source_at
+    def infer(self) -> DrivingState:
+        """버퍼 입력으로 모델을 실행하고 주행상태·처리 기록에 반영한다.
+
+        1. 추론 입력 확보
+        2. 모델 실행
+        3. 추론 결과 병합·주행상태 갱신
+        4. 추론 결과 로그 저장
+        """
+        with self.store.inference_lock:
+            model_input = self.inference_input_buffer.acquire()
+            if model_input is None:
+                return self.store.snapshot()
+
+            issues: list[Issue] = []
+            results = self._run_models(model_input, issues)
+            state, inferred_at = self._update_perception_state(
+                model_input, results, issues
+            )
+            self._record_inference(state, inferred_at, tuple(issues))
+            return self.store.snapshot()
+
+    def _run_models(
+        self, model_input: ModelInput, issues: list[Issue]
+    ) -> list[ModelResult]:
+        """같은 입력으로 모델을 실행·검증하고 모델별 입력 사용 완료를 통보한다."""
+        results: list[ModelResult] = []
+        for model_id, model in self.models.items():
+            try:
+                result = model.infer(model_input)
+                self._check(result, model_id, model_input)
+                results.append(result)
+                issues.extend(result.issues)
+            except Exception as exc:
+                issues.append(Issue(code="model_failed", detail=f"{model_id}: {exc}"))
+            finally:
+                # Synchronous return/exception is the adapter's use-end boundary.
+                self.inference_input_buffer.complete(model_id, model_input.sequence)
+        return results
+
+    def _update_perception_state(
+        self, model_input: ModelInput, results: list[ModelResult], issues: list[Issue]
+    ) -> tuple[DrivingState, TimePoint]:
+        """결과를 병합·반영하고 최신 상태와 반영 시도 시각을 반환한다."""
+        observations = self._merge(results, issues)
+        inferred_at = self.clock.now()
+        committed = self.store.publish_perception(
+            observations,
+            tuple(results),
+            model_input.sequence,
+            inferred_at,
+            tuple(issues),
+        )
+        if not committed:
+            issues.append(
+                Issue(
+                    code="superseded_inference",
+                    detail=(
+                        f"input {model_input.sequence}: "
+                        "newer model results already published"
+                    ),
+                )
+            )
+        return self.store.snapshot(), inferred_at
+
+    def _record_inference(
+        self, state: DrivingState, at: TimePoint, issues: tuple[Issue, ...]
+    ) -> None:
+        """반영한 상태와 모델 실행·병합·상태 반영 실패 사유를 기록한다."""
+        record_evidence(
+            self.store,
+            self.evidence,
+            EvidenceRecord(
+                operation="infer",
+                recorded_at=at,
+                snapshot=state,
+                issues=issues,
+            ),
+        )
+
+    def _check(
+        self, result: ModelResult, model_id: str, model_input: ModelInput
+    ) -> None:
+        at = model_input.frame.meta.aligned_at or model_input.frame.meta.source_at
         if not isinstance(result, ModelResult) or (
             result.model_id != model_id
-            or result.input_sequence != request.sequence
-            or result.frame_id != request.frame.meta.record_id
+            or result.input_sequence != model_input.sequence
+            or result.frame_id != model_input.frame.meta.record_id
             or result.input_at != at
             or not isinstance(result.observations, PerceptionObservations)
             or not isinstance(result.observations.motion, MotionObservations)
@@ -103,47 +185,3 @@ class InferModelsService(InferModelsPort):
                 ),
             ),
         )
-
-    def infer(self) -> DrivingState:
-        with self.store.inference_lock:
-            request = self.inference_input_buffer.acquire()
-            if request is None:
-                return self.store.snapshot()
-            results: list[ModelResult] = []
-            issues: list[Issue] = []
-            for model_id, model in self.models.items():
-                try:
-                    result = model.infer(request)
-                    self._check(result, model_id, request)
-                    results.append(result)
-                    issues.extend(result.issues)
-                except Exception as exc:
-                    issues.append(
-                        Issue(code="model_failed", detail=f"{model_id}: {exc}")
-                    )
-                finally:
-                    # Synchronous return/exception is the adapter's use-end boundary.
-                    self.inference_input_buffer.complete(model_id, request.sequence)
-            observations = self._merge(results, issues)
-            now = self.clock.now()
-            committed = self.store.publish_perception(
-                observations, tuple(results), request.sequence, now, tuple(issues)
-            )
-            if not committed:
-                issues.append(
-                    Issue(
-                        code="superseded_inference",
-                        detail=f"input {request.sequence}: newer model results already published",
-                    )
-                )
-            record_evidence(
-                self.store,
-                self.evidence,
-                EvidenceRecord(
-                    operation="infer",
-                    recorded_at=now,
-                    snapshot=self.store.snapshot(),
-                    issues=tuple(issues),
-                ),
-            )
-            return self.store.snapshot()

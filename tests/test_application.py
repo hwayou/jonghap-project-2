@@ -192,7 +192,7 @@ class ApplicationTests(unittest.TestCase):
     ) -> None:
         self.evaluate()
 
-        def fail(request: ModelInput) -> None:
+        def fail(model_input: ModelInput) -> None:
             raise OSError("inference failed")
 
         self.models["model-1"].on_infer = fail

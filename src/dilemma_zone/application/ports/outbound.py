@@ -65,7 +65,7 @@ class ModelInferencePort(Protocol):
     never accesses the application's buffer or DrivingState directly.
     """
 
-    def infer(self, request: ModelInput) -> ModelResult: ...
+    def infer(self, model_input: ModelInput) -> ModelResult: ...
 
 
 class EvaluateDilemmaZonePort(Protocol):

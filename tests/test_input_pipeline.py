@@ -480,7 +480,7 @@ class InputPipelineTests(unittest.TestCase):
     def test_collection_continues_while_model_execution_is_blocked(self) -> None:
         entered, release = Event(), Event()
 
-        def block(request: ModelInput) -> None:
+        def block(model_input: ModelInput) -> None:
             entered.set()
             if not release.wait(3):
                 raise TimeoutError("test model was not released")
@@ -547,8 +547,8 @@ class InputPipelineTests(unittest.TestCase):
 
     def test_wrong_frame_result_is_rejected_and_other_model_still_runs(self) -> None:
         class WrongFrame(InjectedModel):
-            def infer(self, request: ModelInput) -> ModelResult:
-                return replace(super().infer(request), frame_id="another-frame")
+            def infer(self, model_input: ModelInput) -> ModelResult:
+                return replace(super().infer(model_input), frame_id="another-frame")
 
         self.inferencer.models["model-1"] = WrongFrame(
             "model-1", PerceptionObservations
@@ -573,6 +573,39 @@ class InputPipelineTests(unittest.TestCase):
         self.assertIn(
             "model_observation_conflict", {i.code for i in result.perception.issues}
         )
+
+    def test_superseded_inference_is_recorded_without_replacing_newer_state(
+        self,
+    ) -> None:
+        latest = PerceptionObservations(signal=self.sources.current.signal)
+
+        def publish_newer(model_input: ModelInput) -> None:
+            self.store.publish_perception(
+                latest, (), model_input.sequence + 1, self.clock.now(), ()
+            )
+
+        self.models["model-1"].on_infer = publish_newer
+        self.collector.collect()
+        state = self.inferencer.infer()
+
+        self.assertEqual(state.perception.input_sequence, 2)
+        self.assertEqual(state.perception.observations, latest)
+        self.assertEqual(self.buffer.snapshot().frame_sequences, ())
+        record = self.evidence.records[-1]
+        self.assertEqual(record.operation, "infer")
+        self.assertEqual(record.snapshot, state)
+        self.assertIn("superseded_inference", {issue.code for issue in record.issues})
+
+    def test_inference_returns_the_state_after_recording_failure(self) -> None:
+        self.collector.collect()
+        self.evidence.fail = True
+        state = self.inferencer.infer()
+
+        self.assertIs(state, self.store.snapshot())
+        self.assertEqual(state.perception.input_sequence, 1)
+        self.assertEqual(len(state.perception.results), 2)
+        self.assertEqual(present(state.recording_issue).code, "recording_failed")
+        self.assertEqual(self.buffer.snapshot().frame_sequences, ())
 
     def test_old_model_publication_cannot_replace_newer_results(self) -> None:
         latest = PerceptionObservations(signal=self.sources.current.signal)
