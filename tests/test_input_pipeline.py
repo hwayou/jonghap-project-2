@@ -1,7 +1,7 @@
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError, replace
-from threading import Event
+from threading import Barrier, Event, Lock
 from typing import cast
 
 from dilemma_zone.adapters.simulation import (
@@ -434,6 +434,49 @@ class InputPipelineTests(unittest.TestCase):
         self.assertGreater(after.hardware.version, before.hardware.version)
         self.assertEqual(after.observation_version, before.observation_version)
 
+    def test_concurrent_collection_calls_do_not_overlap_sensor_reads(self) -> None:
+        entered, overlap, release = Event(), Event(), Event()
+        guard = Lock()
+        active = 0
+
+        class BlockingCamera(SyntheticCamera):
+            def read_frames(self) -> tuple[CameraFrame, ...]:
+                nonlocal active
+                with guard:
+                    active += 1
+                    if active > 1:
+                        overlap.set()
+                entered.set()
+                try:
+                    if not release.wait(3):
+                        raise TimeoutError("test camera was not released")
+                    return super().read_frames()
+                finally:
+                    with guard:
+                        active -= 1
+
+        self.collector.camera_reader = BlockingCamera(self.clock, "test-session")
+        start = Barrier(3)
+
+        def collect() -> None:
+            start.wait(timeout=3)
+            self.collector.collect()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            calls = [pool.submit(collect) for _ in range(2)]
+            try:
+                start.wait(timeout=3)
+                self.assertTrue(entered.wait(1))
+                self.assertFalse(overlap.wait(0.1))
+            finally:
+                release.set()
+            for call in calls:
+                call.result(timeout=1)
+
+        self.assertFalse(overlap.is_set())
+        self.assertEqual(self.buffer.snapshot().frame_sequences, (1, 2))
+        self.assertFalse(self.store.snapshot().hardware.issues)
+
     def test_collection_continues_while_model_execution_is_blocked(self) -> None:
         entered, release = Event(), Event()
 
@@ -476,6 +519,31 @@ class InputPipelineTests(unittest.TestCase):
         self.assertEqual(present(state.hardware.speed).value, 12.0)
         self.assertEqual(self.buffer.snapshot().frame_sequences, before)
         self.assertIn("input_buffer_rejected", {i.code for i in state.hardware.issues})
+
+    def test_collection_and_storage_failures_are_recorded_together(self) -> None:
+        class FailingImu:
+            def read_samples(self) -> tuple[ImuSample, ...]:
+                raise OSError("IMU disconnected")
+
+        for _ in range(self.buffer.max_frames):
+            self.collector.collect()
+        self.collector.imu_reader = FailingImu()
+        state = self.collector.collect()
+
+        self.assertEqual(
+            {issue.code for issue in state.hardware.issues},
+            {"collection_failed", "input_buffer_rejected"},
+        )
+        self.assertEqual(self.evidence.records[-1].issues, state.hardware.issues)
+        self.assertEqual(self.evidence.records[-1].snapshot, state)
+
+    def test_collection_returns_the_state_after_recording_failure(self) -> None:
+        self.evidence.fail = True
+        state = self.collector.collect()
+        self.assertIs(state, self.store.snapshot())
+        self.assertEqual(present(state.recording_issue).code, "recording_failed")
+        self.assertFalse(state.hardware.issues)
+        self.assertEqual(self.buffer.snapshot().frame_sequences, (1,))
 
     def test_wrong_frame_result_is_rejected_and_other_model_still_runs(self) -> None:
         class WrongFrame(InjectedModel):

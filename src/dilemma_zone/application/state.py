@@ -32,7 +32,6 @@ class DrivingStateStore:
 
         [동시 접근 제어]
         _lock:             상태 조회·갱신 잠금
-        collection_lock:   수집 작업 간 중복 실행 방지 잠금
         inference_lock:    추론 작업 간 중복 실행 방지 잠금
         evaluation_lock:   판정 작업 간 중복 실행 방지 잠금
         notification_lock: 알림 작업 간 중복 실행 방지 잠금
@@ -44,7 +43,6 @@ class DrivingStateStore:
             raise ValueError("a session ID is required")
         self._state = DrivingState(session_id=session_id)
         self._lock = RLock()
-        self.collection_lock = RLock()
         self.inference_lock = RLock()
         self.evaluation_lock = RLock()
         self.notification_lock = RLock()
