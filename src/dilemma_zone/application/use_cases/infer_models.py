@@ -12,7 +12,7 @@ from dilemma_zone.application.contracts import (
     Observation,
     PerceptionObservations,
 )
-from dilemma_zone.application.input_buffer import InputBuffer
+from dilemma_zone.application.inference_input_buffer import InferenceInputBuffer
 from dilemma_zone.application.ports.inbound import InferModelsPort
 from dilemma_zone.application.ports.outbound import (
     ClockPort,
@@ -28,34 +28,36 @@ class InferModelsService(InferModelsPort):
     Attributes:
 
         [데이터 보관]
-        store:    주행상태 및 판정결과 저장소
-        buffer:   추론에 필요한 데이터 전용 버퍼
+        store:                  주행상태 및 판정결과 저장소
+        inference_input_buffer: 추론에 필요한 데이터 전용 버퍼
 
         [데이터 조회]
-        clock:    앱의 현재 시각
+        clock:                  앱의 현재 시각
 
         [모델 실행]
-        models:   모델 ID별 추론 실행기
+        models:                 모델 ID별 추론 실행기
 
         [처리 기록]
-        evidence: 결과 및 실패 로그 기록기
+        evidence:               결과 및 실패 로그 기록기
     """
 
     def __init__(
         self,
         *,
         store: DrivingStateStore,
-        buffer: InputBuffer,
+        inference_input_buffer: InferenceInputBuffer,
         clock: ClockPort,
         models: Mapping[str, ModelInferencePort],
         evidence: EvidencePort,
     ) -> None:
-        if set(models) != set(buffer.model_ids):
+        if set(models) != set(inference_input_buffer.model_ids):
             raise ValueError("model ports and buffer consumers must match")
-        if store.snapshot().session_id != buffer.session_id:
-            raise ValueError("state and input buffer must use the same session")
+        if store.snapshot().session_id != inference_input_buffer.session_id:
+            raise ValueError(
+                "state and inference input buffer must use the same session"
+            )
         self.store = store
-        self.buffer = buffer
+        self.inference_input_buffer = inference_input_buffer
         self.clock = clock
         self.models = dict(models)
         self.evidence = evidence
@@ -104,7 +106,7 @@ class InferModelsService(InferModelsPort):
 
     def infer(self) -> DrivingState:
         with self.store.inference_lock:
-            request = self.buffer.acquire()
+            request = self.inference_input_buffer.acquire()
             if request is None:
                 return self.store.snapshot()
             results: list[ModelResult] = []
@@ -121,7 +123,7 @@ class InferModelsService(InferModelsPort):
                     )
                 finally:
                     # Synchronous return/exception is the adapter's use-end boundary.
-                    self.buffer.complete(model_id, request.sequence)
+                    self.inference_input_buffer.complete(model_id, request.sequence)
             observations = self._merge(results, issues)
             now = self.clock.now()
             committed = self.store.publish_perception(

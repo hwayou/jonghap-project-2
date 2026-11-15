@@ -10,7 +10,8 @@ from dilemma_zone.adapters.simulation import (
     MemoryNotifications,
     MemoryOutput,
     ReplayObservations,
-    SyntheticSensorInputs,
+    SyntheticCamera,
+    SyntheticImu,
     injected_models,
     synthetic_observations,
 )
@@ -21,16 +22,17 @@ from dilemma_zone.application.contracts import (
     DilemmaZoneResult,
     DrivingObservations,
     DrivingState,
+    ImageFrame,
+    ImuSample,
     Issue,
     ModelInput,
     Movement,
     Observation,
-    SensorInputs,
     SignalColor,
     TimePoint,
     ValidationPolicy,
 )
-from dilemma_zone.application.input_buffer import InputBuffer
+from dilemma_zone.application.inference_input_buffer import InferenceInputBuffer
 from dilemma_zone.application.state import DrivingStateStore
 from dilemma_zone.application.use_cases.collect_hardware import CollectHardwareService
 from dilemma_zone.application.use_cases.deliver_notification import (
@@ -99,7 +101,8 @@ class ApplicationTests(unittest.TestCase):
             distance_margin_m=1.0,
         )
         self.models = injected_models(self.sources)
-        self.inputs = SyntheticSensorInputs(self.clock, "test-session")
+        self.camera = SyntheticCamera(self.clock, "test-session")
+        self.imu = SyntheticImu(self.clock, "test-session")
 
         def captured_at() -> TimePoint:
             sample = self.sources.current.signal or self.sources.current.direction
@@ -109,8 +112,9 @@ class ApplicationTests(unittest.TestCase):
                 else self.clock.now()
             )
 
-        self.inputs.captured_at = captured_at
-        self.buffer = InputBuffer(
+        self.camera.captured_at = captured_at
+        self.imu.captured_at = captured_at
+        self.buffer = InferenceInputBuffer(
             session_id="test-session",
             clock_id=self.clock.now().clock_id,
             model_ids=tuple(self.models),
@@ -120,16 +124,17 @@ class ApplicationTests(unittest.TestCase):
             imu_window_ns=100_000_000,
         )
         self.collector = CollectHardwareService(
-            store=self.store,
-            buffer=self.buffer,
-            clock=self.clock,
-            inputs=self.inputs,
-            speed=self.sources,
-            evidence=self.evidence,
+            state_store=self.store,
+            inference_input_buffer=self.buffer,
+            app_clock=self.clock,
+            camera_reader=self.camera,
+            imu_reader=self.imu,
+            vehicle_speed_reader=self.sources,
+            evidence_recorder=self.evidence,
         )
         self.inferencer = InferModelsService(
             store=self.store,
-            buffer=self.buffer,
+            inference_input_buffer=self.buffer,
             clock=self.clock,
             models=self.models,
             evidence=self.evidence,
@@ -303,7 +308,7 @@ class ApplicationTests(unittest.TestCase):
                 raise OSError("test sensor unavailable")
 
         self.evaluate()
-        self.collector.speed = FailingSpeed()
+        self.collector.vehicle_speed_reader = FailingSpeed()
         self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
         state = self.store.snapshot()
         self.assertIsNone(state.observations.speed)
@@ -424,7 +429,8 @@ class ApplicationTests(unittest.TestCase):
         old = self.clock.now()
         self.clock.advance(self.validation.max_age_ns + 1)
         self.sources.current = synthetic_observations(self.clock.now())
-        self.inputs.captured_at = lambda: old
+        self.camera.captured_at = lambda: old
+        self.imu.captured_at = lambda: old
         self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
         self.assertIn("expired_input", self.codes())
         self.assertEqual(self.algorithm.calls, [])
@@ -433,7 +439,8 @@ class ApplicationTests(unittest.TestCase):
         old = replace(
             self.clock.now(), ns=self.clock.now().ns - self.validation.max_skew_ns - 1
         )
-        self.inputs.captured_at = lambda: old
+        self.camera.captured_at = lambda: old
+        self.imu.captured_at = lambda: old
         self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
         self.assertIn("time_skew", self.codes())
         self.assertEqual(self.algorithm.calls, [])
@@ -483,13 +490,17 @@ class ApplicationTests(unittest.TestCase):
         """DZ-AT-09."""
 
         class NoNewInputs:
-            def read_inputs(self) -> SensorInputs:
-                return SensorInputs()
+            def read_frames(self) -> tuple[ImageFrame, ...]:
+                return ()
+
+            def read_samples(self) -> tuple[ImuSample, ...]:
+                return ()
 
         self.evaluate()
         self.notifier.deliver()
         before = self.store.snapshot()
-        self.collector.inputs = NoNewInputs()
+        self.collector.camera_reader = NoNewInputs()
+        self.collector.imu_reader = NoNewInputs()
         self.evaluate()
         self.assertIsNone(self.notifier.deliver())
         self.assertEqual(

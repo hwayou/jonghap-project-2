@@ -23,7 +23,7 @@ class BufferSnapshot:
     released_through: tuple[tuple[str, int], ...]
 
 
-class InputBuffer:
+class InferenceInputBuffer:
     """영상·IMU를 보관하고 추론 입력 구성 및 사용 완료를 관리한다.
 
     용량 한도에 도달하면 새 입력을 거절하며, 모델이 사용 중인 프레임은 유지한다.

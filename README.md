@@ -11,7 +11,7 @@
 | [application/ports/outbound.py](src/dilemma_zone/application/ports/outbound.py) | 센서 입력·속도·모델 추론·판정·알림·출력·기록 계약 |
 | [application/contracts.py](src/dilemma_zone/application/contracts.py) | 앱 소유 관측·판정·전달 계약과 불변 주행상태 스냅샷 |
 | [application/state.py](src/dilemma_zone/application/state.py) | `DrivingStateStore`의 상태 보관·스냅샷·버전 갱신 |
-| [application/input_buffer.py](src/dilemma_zone/application/input_buffer.py) | 영상·IMU 공유, 용량 제한, 모델별 완료 경계와 입력 해제 |
+| [application/inference_input_buffer.py](src/dilemma_zone/application/inference_input_buffer.py) | 영상·IMU 공유, 용량 제한, 모델별 완료 경계와 입력 해제 |
 | [application/observation_validation.py](src/dilemma_zone/application/observation_validation.py) | 관측의 세션·시계·유효기간·수치 검증 |
 | [use_cases/collect_hardware.py](src/dilemma_zone/application/use_cases/collect_hardware.py) | UC-01A: 입력 취득·버퍼 보관과 하드웨어 관측 갱신 |
 | [use_cases/infer_models.py](src/dilemma_zone/application/use_cases/infer_models.py) | UC-01B: 같은 입력으로 두 모델 호출, 결과 취합과 모델 관측 갱신 |
@@ -62,7 +62,8 @@ mypy src tests
 | 역할 | 설정에서 선택할 이름 |
 | --- | --- |
 | 시각 | `manual` |
-| 영상·IMU 입력 | `synthetic` |
+| 카메라 입력 (`camera`) | `synthetic` |
+| IMU 입력 (`imu`) | `synthetic` |
 | 속도 | `replay` |
 | 모델 1·2, 판정 알고리즘 | `injected` |
 | 알림·근거 기록 | `memory` |
@@ -72,7 +73,7 @@ mypy src tests
 
 ### 현재 구현의 계약
 
-- **하드웨어 수집:** 영상·IMU는 `ReadSensorInputsPort`, 속도는 `ReadSpeedObservationPort`로 받습니다. 속도 포트의 `None`은 새 표본이 없음을 뜻하며 이전 관측 시각을 유지합니다. 명시적 취득 불가와 조회 예외는 이전 속도로 대체하지 않습니다. 실제 GPS 속도계 어댑터는 후속 작업입니다.
+- **하드웨어 수집:** 카메라 영상은 `ReadCameraFramesPort`, IMU 표본은 `ReadImuSamplesPort`, 속도는 `ReadSpeedObservationPort`로 각각 받습니다. 카메라·IMU 포트의 빈 튜플은 새 데이터가 없음을 뜻합니다. 한쪽 센서 조회가 실패해도 나머지 센서와 속도는 수집합니다. 영상·IMU는 `inference_input_buffer`에 보관합니다. 속도 포트의 `None`은 새 표본이 없음을 뜻하며 이전 관측 시각을 유지합니다. 명시적 취득 불가와 조회 예외는 이전 속도로 대체하지 않습니다. 실제 GPS 속도계 어댑터는 후속 작업입니다.
 - **모델 추론:** `ModelInferencePort`를 구현한 두 모델에 같은 불변 `ModelInput`을 전달합니다. 현재는 순차 호출하고, 모델 ID·입력 순번·프레임 ID·입력 시각이 대응하는 결과만 반영합니다. 실패한 모델의 과거 결과를 새 입력에 섞지 않으며, 실패·관측 충돌 시 UC-02는 판단불가로 처리합니다.
 - **입력 버퍼:** 프레임·IMU 수, 동시 처리 입력 수와 IMU 조회 구간은 생성자에 주입합니다. 한도 도달 시 새 입력을 거절하고 수집 실패 사유에 기록합니다. 대기 프레임이 없을 때 IMU는 최근 표본만 용량 내에서 유지합니다. 모델별 연속 완료 지점 중 가장 이른 지점까지 프레임을 해제하며, 중복 완료를 거절합니다. IMU가 없는 프레임은 입력이 준비될 때까지 추론을 기다립니다.
 - **입력 검증:** 세션·진행 방향·대상·시계 대응·미래 시각·유효기간·허용 시차를 확인합니다. 모델 결과의 관측 시각뿐 아니라 실제 입력 프레임의 시각도 검사합니다. 필수 입력이 부족하면 판정 알고리즘을 호출하지 않습니다. 시간 보정이나 외삽은 수행하지 않습니다.

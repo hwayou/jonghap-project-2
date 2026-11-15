@@ -6,12 +6,13 @@ from dilemma_zone.application.contracts import (
     DilemmaZoneInput,
     DilemmaZoneResult,
     EvidenceRecord,
+    ImageFrame,
+    ImuSample,
     ModelInput,
     ModelResult,
     NotificationRequest,
     Observation,
     OutputRequest,
-    SensorInputs,
     TimePoint,
 )
 
@@ -38,10 +39,16 @@ class ReadSpeedObservationPort(Protocol):
     def read_speed(self) -> Observation[float] | None: ...
 
 
-class ReadSensorInputsPort(Protocol):
-    """UC-01A obtains camera frames and IMU samples; empty tuples mean no new input."""
+class ReadCameraFramesPort(Protocol):
+    """UC-01A reads camera frames; an empty tuple means no new frames."""
 
-    def read_inputs(self) -> SensorInputs: ...
+    def read_frames(self) -> tuple[ImageFrame, ...]: ...
+
+
+class ReadImuSamplesPort(Protocol):
+    """UC-01A reads IMU samples; an empty tuple means no new samples."""
+
+    def read_samples(self) -> tuple[ImuSample, ...]: ...
 
 
 class ModelInferencePort(Protocol):

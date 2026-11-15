@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from .adapter_factory import AdapterBindings, build_adapters
 from .adapters.inbound.runtime import DrivingRuntime
-from .application.input_buffer import InputBuffer
+from .application.inference_input_buffer import InferenceInputBuffer
 from .application.state import DrivingStateStore
 from .application.use_cases.collect_hardware import CollectHardwareService
 from .application.use_cases.deliver_notification import DeliverNotificationService
@@ -42,7 +42,7 @@ class Application:
 def build_application(adapters: AdapterBindings, settings: Settings) -> Application:
     # Shared state and inputs: every use case receives the same instances.
     store = DrivingStateStore(settings.session_id)
-    buffer = InputBuffer(
+    inference_input_buffer = InferenceInputBuffer(
         session_id=settings.session_id,
         clock_id=adapters.clock.now().clock_id,
         model_ids=tuple(adapters.models),
@@ -54,16 +54,17 @@ def build_application(adapters: AdapterBindings, settings: Settings) -> Applicat
 
     # Use cases: inject explicit port implementations and application policies.
     collector = CollectHardwareService(
-        store=store,
-        buffer=buffer,
-        clock=adapters.clock,
-        inputs=adapters.inputs,
-        speed=adapters.speed,
-        evidence=adapters.evidence,
+        state_store=store,
+        inference_input_buffer=inference_input_buffer,
+        app_clock=adapters.clock,
+        camera_reader=adapters.camera,
+        imu_reader=adapters.imu,
+        vehicle_speed_reader=adapters.speed,
+        evidence_recorder=adapters.evidence,
     )
     inferencer = InferModelsService(
         store=store,
-        buffer=buffer,
+        inference_input_buffer=inference_input_buffer,
         clock=adapters.clock,
         models=adapters.models,
         evidence=adapters.evidence,

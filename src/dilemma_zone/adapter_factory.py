@@ -13,7 +13,8 @@ from .adapters.simulation import (
     MemoryNotifications,
     MemoryOutput,
     ReplayObservations,
-    SyntheticSensorInputs,
+    SyntheticCamera,
+    SyntheticImu,
     injected_models,
     synthetic_observations,
 )
@@ -24,7 +25,8 @@ from .application.ports.outbound import (
     ModelInferencePort,
     NotificationPort,
     OutputPort,
-    ReadSensorInputsPort,
+    ReadCameraFramesPort,
+    ReadImuSamplesPort,
     ReadSpeedObservationPort,
 )
 from .settings import Settings
@@ -38,7 +40,8 @@ class AdapterBindings:
 
         [데이터 조회]
         clock:        앱의 현재 시각
-        inputs:       카메라 프레임·IMU 리더
+        camera:       카메라 프레임 리더
+        imu:          IMU 리더
         speed:        자차 현재 속도 리더
 
         [추론·판정 실행]
@@ -54,7 +57,8 @@ class AdapterBindings:
     """
 
     clock: ClockPort
-    inputs: ReadSensorInputsPort
+    camera: ReadCameraFramesPort
+    imu: ReadImuSamplesPort
     speed: ReadSpeedObservationPort
     models: Mapping[str, ModelInferencePort]
     algorithm: EvaluateDilemmaZonePort
@@ -97,11 +101,18 @@ def build_adapters(settings: Settings) -> AdapterBindings:
     }
     return AdapterBindings(
         clock=clock,
-        inputs=_select(
-            "inputs",
-            selected.inputs,
+        camera=_select(
+            "camera",
+            selected.camera,
             {
-                "synthetic": lambda: SyntheticSensorInputs(clock, settings.session_id),
+                "synthetic": lambda: SyntheticCamera(clock, settings.session_id),
+            },
+        ),
+        imu=_select(
+            "imu",
+            selected.imu,
+            {
+                "synthetic": lambda: SyntheticImu(clock, settings.session_id),
             },
         ),
         speed=_select("speed", selected.speed, {"replay": source}),

@@ -19,7 +19,8 @@ from .application.contracts import (
 @dataclass(frozen=True, slots=True, kw_only=True)
 class AdapterSettings:
     clock: str
-    inputs: str
+    camera: str
+    imu: str
     speed: str
     model_1: str
     model_2: str

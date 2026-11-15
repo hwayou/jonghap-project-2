@@ -21,7 +21,6 @@ from dilemma_zone.application.contracts import (
     ObservationMeta,
     OutputRequest,
     PerceptionObservations,
-    SensorInputs,
     SignalColor,
     SignalState,
     SignalTiming,
@@ -54,41 +53,46 @@ class ReplayObservations:
         return self.current.speed
 
 
-class SyntheticSensorInputs:
+class _SyntheticSensor:
     def __init__(self, clock: ClockPort, session_id: str) -> None:
         self.clock = clock
         self.session_id = session_id
         self.sequence = 0
         self.captured_at: Callable[[], TimePoint] | None = None
 
-    def read_inputs(self) -> SensorInputs:
+    def _next_meta(self, name: str) -> ObservationMeta:
         self.sequence += 1
         received = self.clock.now()
         at = self.captured_at() if self.captured_at is not None else received
+        return ObservationMeta(
+            session_id=self.session_id,
+            record_id=f"{name}-{self.sequence}",
+            provider_id=f"synthetic-{name}",
+            source_at=at,
+            received_at=received,
+            aligned_at=at,
+            origin="synthetic",
+        )
 
-        def meta(name: str) -> ObservationMeta:
-            return ObservationMeta(
-                session_id=self.session_id,
-                record_id=f"{name}-{self.sequence}",
-                provider_id="synthetic-sensors",
-                source_at=at,
-                received_at=received,
-                aligned_at=at,
-                origin="synthetic",
-            )
 
-        return SensorInputs(
-            frames=(
-                ImageFrame(
-                    meta=meta("frame"), data=b"synthetic-frame", encoding="test"
-                ),
+class SyntheticCamera(_SyntheticSensor):
+    def read_frames(self) -> tuple[ImageFrame, ...]:
+        return (
+            ImageFrame(
+                meta=self._next_meta("frame"),
+                data=b"synthetic-frame",
+                encoding="test",
             ),
-            imu_samples=(
-                ImuSample(
-                    meta=meta("imu"),
-                    acceleration_mps2=Vector3(x=0.0, y=0.0, z=0.0),
-                    angular_velocity_rad_s=Vector3(x=0.0, y=0.0, z=0.0),
-                ),
+        )
+
+
+class SyntheticImu(_SyntheticSensor):
+    def read_samples(self) -> tuple[ImuSample, ...]:
+        return (
+            ImuSample(
+                meta=self._next_meta("imu"),
+                acceleration_mps2=Vector3(x=0.0, y=0.0, z=0.0),
+                angular_velocity_rad_s=Vector3(x=0.0, y=0.0, z=0.0),
             ),
         )
 

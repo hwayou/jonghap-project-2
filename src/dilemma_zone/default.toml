@@ -8,7 +8,8 @@ ns = 2_000_000_000
 
 [adapters]
 clock = "manual"
-inputs = "synthetic"
+camera = "synthetic"
+imu = "synthetic"
 speed = "replay"
 model_1 = "injected"
 model_2 = "injected"
