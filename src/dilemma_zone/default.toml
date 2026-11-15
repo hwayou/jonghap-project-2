@@ -1,0 +1,42 @@
+# Synthetic example settings, not validated vehicle operating parameters.
+[application]
+session_id = "test-session"
+
+[clock]
+id = "test-clock"
+ns = 2_000_000_000
+
+[adapters]
+clock = "manual"
+inputs = "synthetic"
+speed = "replay"
+model_1 = "injected"
+model_2 = "injected"
+algorithm = "injected"
+notification = "memory"
+output = "console"
+evidence = "memory"
+
+[buffer]
+max_frames = 8
+max_imu_samples = 64
+max_in_flight = 2
+imu_window_ns = 100_000_000
+
+[validation]
+max_age_ns = 5_000_000_000
+max_skew_ns = 500_000_000
+recovery_window_ns = 1_000_000_000
+require_arrival_time = true
+require_acceleration = false
+
+[parameters]
+version = "test-settings-v1"
+source = "synthetic test fixture"
+reaction_time_s = 1.0
+deceleration_mps2 = 3.0
+time_margin_s = 0.2
+distance_margin_m = 1.0
+
+[delivery]
+# Omit repeat_interval_ns to suppress repeated successful notifications.

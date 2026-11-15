@@ -28,6 +28,7 @@ from dilemma_zone.application.contracts import (
     TimePoint,
     Vector3,
 )
+from dilemma_zone.application.ports.outbound import ClockPort
 
 
 class ManualClock:
@@ -54,7 +55,7 @@ class ReplayObservations:
 
 
 class SyntheticSensorInputs:
-    def __init__(self, clock: ManualClock, session_id: str) -> None:
+    def __init__(self, clock: ClockPort, session_id: str) -> None:
         self.clock = clock
         self.session_id = session_id
         self.sequence = 0
@@ -200,7 +201,9 @@ class MemoryOutput:
             raise OSError("simulated output failure")
 
 
-def synthetic_observations(at: TimePoint) -> DrivingObservations:
+def synthetic_observations(
+    at: TimePoint, *, session_id: str = "test-session"
+) -> DrivingObservations:
     """실제 측정값이 아닌 고정 시험 입력. 모든 수치는 테스트·데모에서만 사용한다."""
     context = DrivingContext(
         approach_id="test-approach",
@@ -213,7 +216,7 @@ def synthetic_observations(at: TimePoint) -> DrivingObservations:
         return Observation(
             value=value,
             meta=ObservationMeta(
-                session_id="test-session",
+                session_id=session_id,
                 record_id=f"test-{name}-{at.ns}",
                 provider_id="synthetic-replay",
                 source_at=at,

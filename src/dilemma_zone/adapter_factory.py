@@ -1,0 +1,119 @@
+"""Select concrete adapters at startup; application services receive only ports."""
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from functools import cache
+
+from .adapters.outbound.console import ConsoleOutput
+from .adapters.simulation import (
+    InjectedDecisionAlgorithm,
+    InjectedModel,
+    ManualClock,
+    MemoryEvidence,
+    MemoryNotifications,
+    MemoryOutput,
+    ReplayObservations,
+    SyntheticSensorInputs,
+    injected_models,
+    synthetic_observations,
+)
+from .application.ports.outbound import (
+    ClockPort,
+    EvaluateDilemmaZonePort,
+    EvidencePort,
+    ModelInferencePort,
+    NotificationPort,
+    OutputPort,
+    ReadSensorInputsPort,
+    ReadSpeedObservationPort,
+)
+from .settings import Settings
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class AdapterBindings:
+    clock: ClockPort
+    inputs: ReadSensorInputsPort
+    speed: ReadSpeedObservationPort
+    models: Mapping[str, ModelInferencePort]
+    algorithm: EvaluateDilemmaZonePort
+    notification: NotificationPort
+    output: OutputPort
+    evidence: EvidencePort
+
+
+def _select[T](role: str, name: str, factories: Mapping[str, Callable[[], T]]) -> T:
+    if name not in factories:
+        raise ValueError(
+            f"unsupported {role} adapter {name!r}; choose from: {', '.join(factories)}"
+        )
+    return factories[name]()
+
+
+def build_adapters(settings: Settings) -> AdapterBindings:
+    selected = settings.adapters
+    clock: ClockPort = _select(
+        "clock", selected.clock, {"manual": lambda: ManualClock(settings.clock)}
+    )
+
+    # Lazy fixtures are shared only by the adapters that need them.
+    @cache
+    def source() -> ReplayObservations:
+        return ReplayObservations(
+            synthetic_observations(
+                clock.now(),
+                session_id=settings.session_id,
+            )
+        )
+
+    @cache
+    def models() -> dict[str, InjectedModel]:
+        return injected_models(source())
+
+    output_factories: Mapping[str, Callable[[], OutputPort]] = {
+        "memory": MemoryOutput,
+        "console": ConsoleOutput,
+    }
+    return AdapterBindings(
+        clock=clock,
+        inputs=_select(
+            "inputs",
+            selected.inputs,
+            {
+                "synthetic": lambda: SyntheticSensorInputs(clock, settings.session_id),
+            },
+        ),
+        speed=_select("speed", selected.speed, {"replay": source}),
+        models={
+            "model-1": _select(
+                "model_1",
+                selected.model_1,
+                {
+                    "injected": lambda: models()["model-1"],
+                },
+            ),
+            "model-2": _select(
+                "model_2",
+                selected.model_2,
+                {
+                    "injected": lambda: models()["model-2"],
+                },
+            ),
+        },
+        algorithm=_select(
+            "algorithm",
+            selected.algorithm,
+            {
+                "injected": lambda: InjectedDecisionAlgorithm(True, False),
+            },
+        ),
+        notification=_select(
+            "notification",
+            selected.notification,
+            {
+                "memory": MemoryNotifications,
+            },
+        ),
+        output=_select("output", selected.output, output_factories),
+        evidence=_select("evidence", selected.evidence, {"memory": MemoryEvidence}),
+    )

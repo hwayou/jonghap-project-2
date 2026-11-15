@@ -22,15 +22,24 @@
 | [adapters/inbound/runtime.py](src/dilemma_zone/adapters/inbound/runtime.py) | 수집·추론의 별도 실행 진입점과 순차 데모 실행 |
 | [adapters/outbound/](src/dilemma_zone/adapters/outbound/) | 실제 관측·알고리즘·장치 어댑터를 추가할 위치 |
 | [adapters/simulation.py](src/dilemma_zone/adapters/simulation.py) | 시험 입력·시각·판정 결과 주입, 메모리 알림·출력·근거 어댑터 |
-| [bootstrap.py](src/dilemma_zone/bootstrap.py) | 구현체 생성·주입과 네 판정 조합의 실행 예제 |
+| [settings.py](src/dilemma_zone/settings.py), [default.toml](src/dilemma_zone/default.toml) | TOML 설정 로드와 시험용 기본 설정 |
+| [adapter_factory.py](src/dilemma_zone/adapter_factory.py) | 설정 이름으로 포트별 어댑터 생성, `AdapterBindings`로 전달 |
+| [bootstrap.py](src/dilemma_zone/bootstrap.py) | 설정 로드 → 어댑터 선택 → 공통 앱 조립 → 한 번 실행 |
+| [demo.py](src/dilemma_zone/demo.py) | 공통 앱 조립을 사용해 네 판정 조합 실행 |
 
 ### 실행과 검증
 
 Python 3.12 이상을 사용합니다. 앱과 unittest 실행에는 외부 패키지가 필요하지 않습니다.
 
 ```bash
-# synthetic 관측과 주입한 판정 결과로 네 조합 실행
+# 기본 TOML 설정에 따라 한 번 실행
 PYTHONPATH=src python3 -B -m dilemma_zone.bootstrap
+
+# 지정한 TOML 설정으로 실행
+PYTHONPATH=src python3 -B -m dilemma_zone.bootstrap --config src/dilemma_zone/default.toml
+
+# synthetic 관측과 주입한 판정 결과로 네 조합 실행
+PYTHONPATH=src python3 -B -m dilemma_zone.demo
 
 # 정책·유스케이스·실패·버전·동시 호출 검증
 PYTHONPATH=src python3 -B -m unittest discover -s tests -v
@@ -43,6 +52,23 @@ ruff check src tests
 ruff format --check src tests
 mypy src tests
 ```
+
+### 실행 구성
+
+`main()`은 설정 로드, 어댑터 선택, 앱 조립, 실행의 네 단계를 호출합니다. `build_application()`은 전달받은 포트 구현체를 각 유스케이스에 주입하며, State와 버퍼는 한 번만 생성해 공유합니다.
+
+`default.toml`을 복사해 세션·버퍼·판정 설정과 `[adapters]`의 구현 이름을 바꿀 수 있습니다. 현재 지원하는 이름은 다음과 같습니다.
+
+| 역할 | 설정에서 선택할 이름 |
+| --- | --- |
+| 시각 | `manual` |
+| 영상·IMU 입력 | `synthetic` |
+| 속도 | `replay` |
+| 모델 1·2, 판정 알고리즘 | `injected` |
+| 알림·근거 기록 | `memory` |
+| 출력 | `console`, `memory` |
+
+예를 들어 `output = "memory"`로 바꾸면 콘솔 출력 대신 메모리에 출력 요청을 보관합니다. 새 어댑터를 구현하면 `adapter_factory.py`의 해당 역할에 생성 함수를 등록하고 설정에서 선택합니다. 지원하지 않는 이름은 오류로 알립니다. 기본 설정은 시험용이며 실제 차량의 운영 기준값은 아닙니다.
 
 ### 현재 구현의 계약
 

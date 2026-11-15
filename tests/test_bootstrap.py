@@ -1,0 +1,157 @@
+import io
+import json
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import fields, replace
+from importlib.resources import files
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from dilemma_zone.adapter_factory import build_adapters
+from dilemma_zone.adapters.outbound.console import ConsoleOutput
+from dilemma_zone.adapters.simulation import InjectedDecisionAlgorithm, MemoryOutput
+from dilemma_zone.application.contracts import OutputRequest
+from dilemma_zone.bootstrap import build_application, run_application
+from dilemma_zone.demo import run_demo
+from dilemma_zone.settings import AdapterSettings, load_settings, read_settings
+
+
+class BootstrapTests(unittest.TestCase):
+    def test_default_configuration_builds_and_runs_one_shared_application(self) -> None:
+        settings = read_settings()
+        app = build_application(build_adapters(settings), settings)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            run_application(app)
+        record = json.loads(output.getvalue())
+        self.assertEqual(record["judgement"], "stop_only")
+        self.assertTrue(record["delivered"])
+        self.assertEqual(len(app.store.snapshot().perception.results), 2)
+        speed = app.store.snapshot().hardware.speed
+        assert speed is not None
+        self.assertEqual(speed.value, 10.0)
+
+    def test_custom_toml_selects_memory_output_and_propagates_session(self) -> None:
+        original = files("dilemma_zone").joinpath("default.toml").read_text()
+        custom = original.replace(
+            'session_id = "test-session"', 'session_id = "configured-session"'
+        )
+        custom = custom.replace('output = "console"', 'output = "memory"')
+        custom = custom.replace("max_frames = 8", "max_frames = 3")
+        custom = custom.replace("[delivery]", "[delivery]\nrepeat_interval_ns = 100")
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.toml"
+            path.write_text(custom)
+            settings = load_settings(["--config", str(path)])
+        self.assertEqual(settings.buffer.max_frames, 3)
+        self.assertEqual(settings.delivery.repeat_interval_ns, 100)
+        adapters = build_adapters(settings)
+        self.assertIsInstance(adapters.output, MemoryOutput)
+        app = build_application(adapters, settings)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            run_application(app)
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual(app.store.snapshot().session_id, "configured-session")
+        assessment = app.store.snapshot().assessment
+        assert assessment is not None
+        self.assertEqual(assessment.judgement, "stop_only")
+        assert isinstance(adapters.output, MemoryOutput)
+        self.assertEqual(len(adapters.output.requests), 1)
+
+    def test_unknown_adapter_names_are_rejected_without_falling_back_to_test_adapters(
+        self,
+    ) -> None:
+        settings = read_settings()
+        for field in fields(AdapterSettings):
+            with self.subTest(role=field.name):
+                selected = replace(settings.adapters, **{field.name: "unsupported"})
+                with self.assertRaisesRegex(
+                    ValueError, f"unsupported {field.name} adapter"
+                ):
+                    build_adapters(replace(settings, adapters=selected))
+
+    def test_configuration_rejects_wrong_types_and_missing_sections(self) -> None:
+        original = files("dilemma_zone").joinpath("default.toml").read_text()
+        changes = (
+            ("max_frames = 8", "max_frames = true"),
+            ("require_arrival_time = true", 'require_arrival_time = "yes"'),
+            ("reaction_time_s = 1.0", 'reaction_time_s = "one"'),
+            ("[adapters]", "[wrong_table]"),
+        )
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.toml"
+            for old, new in changes:
+                with self.subTest(setting=old):
+                    path.write_text(original.replace(old, new))
+                    with self.assertRaises((ValueError, KeyError)):
+                        read_settings(path)
+
+    def test_missing_configuration_file_reports_a_cli_error(self) -> None:
+        error = io.StringIO()
+        with TemporaryDirectory() as directory:
+            with redirect_stderr(error), self.assertRaises(SystemExit) as raised:
+                load_settings(["--config", str(Path(directory) / "missing.toml")])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("invalid configuration", error.getvalue())
+
+    def test_separate_builds_do_not_share_mutable_application_or_adapter_state(
+        self,
+    ) -> None:
+        settings = read_settings()
+        settings = replace(
+            settings, adapters=replace(settings.adapters, output="memory")
+        )
+        first_adapters, second_adapters = (
+            build_adapters(settings),
+            build_adapters(settings),
+        )
+        first = build_application(first_adapters, settings)
+        second = build_application(second_adapters, settings)
+        run_application(first)
+        self.assertEqual(second.store.snapshot().version, 0)
+        self.assertIsNot(first_adapters.speed, second_adapters.speed)
+        self.assertIsNot(
+            first_adapters.models["model-1"], second_adapters.models["model-1"]
+        )
+        run_application(second)
+        self.assertEqual(second.store.snapshot().perception.input_sequence, 1)
+
+    def test_demo_uses_the_same_builder_to_run_all_four_cases(self) -> None:
+        settings = read_settings()
+        adapters = build_adapters(settings)
+        assert isinstance(adapters.algorithm, InjectedDecisionAlgorithm)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            run_demo(build_application(adapters, settings), adapters.algorithm)
+        records = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(
+            [r["judgement"] for r in records],
+            ["stop_only", "pass_only", "both", "neither"],
+        )
+
+    def test_console_does_not_display_a_stale_assessment_as_current(self) -> None:
+        settings = read_settings()
+        settings = replace(
+            settings, adapters=replace(settings.adapters, output="memory")
+        )
+        app = build_application(build_adapters(settings), settings)
+        run_application(app)
+        snapshot = app.store.snapshot()
+        self.assertIsNotNone(snapshot.assessment)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            ConsoleOutput().output(
+                OutputRequest(
+                    requested_at=settings.clock,
+                    snapshot=snapshot,
+                    current_assessment=None,
+                )
+            )
+        record = json.loads(output.getvalue())
+        self.assertIsNone(record["judgement"])
+        self.assertIsNone(record["can_stop"])
+
+
+if __name__ == "__main__":
+    unittest.main()

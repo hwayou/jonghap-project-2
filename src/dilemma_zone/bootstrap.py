@@ -1,106 +1,86 @@
-"""PYTHONPATH=src python3 -B -m dilemma_zone.bootstrap: 시험값으로 네 조합의 전체 흐름 실행."""
+"""Load settings, select adapters, compose the application, and run one cycle."""
 
-import json
+from dataclasses import dataclass
 
-from dilemma_zone.adapters.inbound.runtime import DrivingRuntime
-from dilemma_zone.adapters.simulation import (
-    InjectedDecisionAlgorithm,
-    ManualClock,
-    MemoryEvidence,
-    MemoryNotifications,
-    MemoryOutput,
-    ReplayObservations,
-    SyntheticSensorInputs,
-    injected_models,
-    synthetic_observations,
-)
-from dilemma_zone.application.contracts import (
-    DeliveryPolicy,
-    DilemmaParameters,
-    TimePoint,
-    ValidationPolicy,
-)
-from dilemma_zone.application.input_buffer import InputBuffer
-from dilemma_zone.application.state import DrivingStateStore
-from dilemma_zone.application.use_cases.collect_hardware import CollectHardwareService
-from dilemma_zone.application.use_cases.deliver_notification import (
-    DeliverNotificationService,
-)
-from dilemma_zone.application.use_cases.evaluate_driving_state import (
-    EvaluateDrivingStateService,
-)
-from dilemma_zone.application.use_cases.infer_models import InferModelsService
-from dilemma_zone.application.use_cases.output_driving_state import (
-    OutputDrivingStateService,
-)
-from dilemma_zone.domain.notification_policy import NotificationPolicy
+from .adapter_factory import AdapterBindings, build_adapters
+from .adapters.inbound.runtime import DrivingRuntime
+from .application.input_buffer import InputBuffer
+from .application.state import DrivingStateStore
+from .application.use_cases.collect_hardware import CollectHardwareService
+from .application.use_cases.deliver_notification import DeliverNotificationService
+from .application.use_cases.evaluate_driving_state import EvaluateDrivingStateService
+from .application.use_cases.infer_models import InferModelsService
+from .application.use_cases.output_driving_state import OutputDrivingStateService
+from .domain.notification_policy import NotificationPolicy
+from .settings import Settings, load_settings
 
 
 def main() -> None:
-    clock = ManualClock(TimePoint(clock_id="test-clock", ns=2_000_000_000))
-    sources = ReplayObservations(synthetic_observations(clock.now()))
-    store = DrivingStateStore("test-session")
-    evidence = MemoryEvidence()
-    notifications = MemoryNotifications()
-    display = MemoryOutput()
-    algorithm = InjectedDecisionAlgorithm(True, False)
-    models = injected_models(sources)
+    settings = load_settings()
+    adapters = build_adapters(settings)
+    app = build_application(adapters, settings)
+    run_application(app)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Application:
+    runtime: DrivingRuntime
+    store: DrivingStateStore
+
+
+def build_application(adapters: AdapterBindings, settings: Settings) -> Application:
+    # Shared state and inputs: every use case receives the same instances.
+    store = DrivingStateStore(settings.session_id)
     buffer = InputBuffer(
-        session_id="test-session",
-        clock_id=clock.now().clock_id,
-        model_ids=tuple(models),
-        max_frames=8,
-        max_imu_samples=64,
-        max_in_flight=2,
-        imu_window_ns=100_000_000,
+        session_id=settings.session_id,
+        clock_id=adapters.clock.now().clock_id,
+        model_ids=tuple(adapters.models),
+        max_frames=settings.buffer.max_frames,
+        max_imu_samples=settings.buffer.max_imu_samples,
+        max_in_flight=settings.buffer.max_in_flight,
+        imu_window_ns=settings.buffer.imu_window_ns,
     )
+
+    # Use cases: inject explicit port implementations and application policies.
     collector = CollectHardwareService(
         store=store,
         buffer=buffer,
-        clock=clock,
-        inputs=SyntheticSensorInputs(clock, "test-session"),
-        speed=sources,
-        evidence=evidence,
+        clock=adapters.clock,
+        inputs=adapters.inputs,
+        speed=adapters.speed,
+        evidence=adapters.evidence,
     )
     inferencer = InferModelsService(
         store=store,
         buffer=buffer,
-        clock=clock,
-        models=models,
-        evidence=evidence,
+        clock=adapters.clock,
+        models=adapters.models,
+        evidence=adapters.evidence,
     )
     evaluator = EvaluateDrivingStateService(
         store=store,
-        clock=clock,
-        algorithm=algorithm,
+        clock=adapters.clock,
+        algorithm=adapters.algorithm,
         notification_policy=NotificationPolicy(),
-        validation=ValidationPolicy(
-            max_age_ns=5_000_000_000,
-            max_skew_ns=500_000_000,
-            recovery_window_ns=1_000_000_000,
-            require_arrival_time=True,
-            require_acceleration=False,
-        ),
-        parameters=DilemmaParameters(
-            version="test-settings-v1",
-            source="synthetic test fixture",
-            reaction_time_s=1.0,
-            deceleration_mps2=3.0,
-            time_margin_s=0.2,
-            distance_margin_m=1.0,
-        ),
-        evidence=evidence,
+        validation=settings.validation,
+        parameters=settings.parameters,
+        evidence=adapters.evidence,
     )
     notifier = DeliverNotificationService(
         store=store,
-        clock=clock,
-        notification=notifications,
-        policy=DeliveryPolicy(repeat_interval_ns=None),
-        evidence=evidence,
+        clock=adapters.clock,
+        notification=adapters.notification,
+        policy=settings.delivery,
+        evidence=adapters.evidence,
     )
     output = OutputDrivingStateService(
-        store=store, clock=clock, output=display, evidence=evidence
+        store=store,
+        clock=adapters.clock,
+        output=adapters.output,
+        evidence=adapters.evidence,
     )
+
+    # Runtime: depend on inbound contracts, not on concrete adapter choices.
     runtime = DrivingRuntime(
         collector=collector,
         inferencer=inferencer,
@@ -108,30 +88,12 @@ def main() -> None:
         notifier=notifier,
         output=output,
     )
-    for can_stop, can_pass in (
-        (True, False),
-        (False, True),
-        (True, True),
-        (False, False),
-    ):
-        algorithm.can_stop, algorithm.can_pass = can_stop, can_pass
-        runtime.run_once()
-        state = store.snapshot()
-        receipt = state.notification_delivery
-        assert state.assessment is not None
-        print(
-            json.dumps(
-                {
-                    "origin": "synthetic",
-                    "algorithm": "injected-test-v1",
-                    "can_stop": can_stop,
-                    "can_pass": can_pass,
-                    "judgement": state.assessment.judgement,
-                    "notification": state.assessment.notification,
-                    "delivered": receipt.success if receipt is not None else False,
-                }
-            )
-        )
+    return Application(runtime=runtime, store=store)
+
+
+def run_application(app: Application) -> None:
+    """Run one configured cycle; continuous device scheduling is a separate concern."""
+    app.runtime.run_once()
 
 
 if __name__ == "__main__":

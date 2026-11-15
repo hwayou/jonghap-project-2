@@ -12,6 +12,9 @@ dependencies = []
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+dilemma_zone = ["default.toml"]
+
 [tool.ruff]
 target-version = "py312"
 
