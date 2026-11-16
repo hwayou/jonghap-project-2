@@ -29,6 +29,8 @@ class InferenceInputBuffer:
     용량 한도에 도달하면 새 입력을 거절하며, 모델이 사용 중인 프레임은 유지한다.
     용량과 IMU 조회 구간은 생성 시 주입하며, 내장 실차 기준값은 없다.
     모델은 입력 사용을 마친 뒤 complete()로 완료를 알려야 한다.
+    IMU 스트림이 이미 프레임 시각을 지났고 대응 표본이 없는 미사용 프레임은
+    더 이상 복구할 수 없으므로 폐기 사유와 함께 모든 모델의 해제 경계에 반영한다.
 
     Attributes:
 
@@ -49,8 +51,8 @@ class InferenceInputBuffer:
 
         [처리 추적]
         _active:         처리 중인 입력별 사용 미완료 모델 ID 집합
-        _started:        추론을 시작한 입력 순번 집합
-        _done:           모델별 완료 경계 이후의 완료된 입력 순번 집합
+        _started:        추론을 시작했거나 폐기로 처리한 입력 순번 집합
+        _done:           모델별 완료 경계 이후의 사용 종료·폐기된 입력 순번 집합
         _released:       모델별 연속 사용 완료 경계
         _next_sequence:  다음 프레임에 부여할 입력 순번
 
@@ -133,6 +135,52 @@ class InferenceInputBuffer:
         while self._imu and self._at(self._imu[0].meta).ns < cutoff:
             self._imu.popleft()
 
+    def _finish_for_model(self, model_id: str, sequence: int) -> None:
+        """모델의 사용 종료 또는 사용 전 폐기를 연속 해제 경계에 반영한다."""
+        self._done[model_id].add(sequence)
+        boundary = self._released[model_id]
+        while boundary + 1 in self._done[model_id]:
+            boundary += 1
+            self._done[model_id].remove(boundary)
+        self._released[model_id] = boundary
+
+    def _release_frames(self) -> None:
+        common = min(self._released.values())
+        for sequence in tuple(self._frames):
+            if sequence <= common:
+                del self._frames[sequence]
+                self._started.discard(sequence)
+        self._trim_imu()
+
+    def _discard_frames_without_imu(self, issues: list[Issue]) -> None:
+        """순서대로 수용한 IMU 시각을 근거로 복구 불가능한 미사용 입력만 폐기한다."""
+        if self._last_imu is None:
+            return
+        latest_ns = self._at(self._last_imu).ns
+        for sequence, frame in self._frames.items():
+            at = self._at(frame.meta).ns
+            if sequence in self._started or latest_ns <= at:
+                continue
+            if any(
+                at - self.imu_window_ns <= self._at(sample.meta).ns <= at
+                for sample in self._imu
+            ):
+                continue
+            self._started.add(sequence)
+            for model_id in self.model_ids:
+                self._finish_for_model(model_id, sequence)
+            issues.append(
+                Issue(
+                    code="frame_discarded_no_imu",
+                    detail=(
+                        f"frame {frame.meta.record_id} (sequence {sequence}, at {at} ns) "
+                        f"discarded: no IMU in its {self.imu_window_ns} ns lookback; "
+                        f"accepted IMU stream has advanced to {latest_ns} ns"
+                    ),
+                )
+            )
+        self._release_frames()
+
     def append(self, inputs: SensorInputs, now: TimePoint) -> tuple[Issue, ...]:
         issues: list[Issue] = []
         with self._lock:
@@ -165,6 +213,7 @@ class InferenceInputBuffer:
                 except (ValueError, BufferError) as exc:
                     issues.append(Issue(code="input_buffer_rejected", detail=str(exc)))
             self._trim_imu()
+            self._discard_frames_without_imu(issues)
         return tuple(issues)
 
     def latest_imu(self) -> ImuSample | None:
@@ -199,20 +248,10 @@ class InferenceInputBuffer:
             if pending is None or model_id not in pending:
                 raise ValueError("model input is not active or was already completed")
             pending.remove(model_id)
-            self._done[model_id].add(sequence)
-            boundary = self._released[model_id]
-            while boundary + 1 in self._done[model_id]:
-                boundary += 1
-                self._done[model_id].remove(boundary)
-            self._released[model_id] = boundary
+            self._finish_for_model(model_id, sequence)
             if not pending:
                 del self._active[sequence]
-            common = min(self._released.values())
-            for old in tuple(self._frames):
-                if old <= common:
-                    del self._frames[old]
-                    self._started.discard(old)
-            self._trim_imu()
+            self._release_frames()
 
     def snapshot(self) -> BufferSnapshot:
         with self._lock:

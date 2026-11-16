@@ -223,6 +223,141 @@ class InferenceInputBufferTests(unittest.TestCase):
         self.assertEqual(b.snapshot().imu_count, 2)
         self.assertEqual(present(b.latest_imu()).meta.record_id, "imu-5")
 
+    def test_imu_gap_discards_unrecoverable_head_and_releases_sequence_gap(
+        self,
+    ) -> None:
+        b = buffer()
+        b.append(SensorInputs(frames=(frame(1, 100),)), self.now)
+        self.assertIsNone(b.acquire())
+
+        issues = b.append(
+            SensorInputs(frames=(frame(2, 200),), imu_samples=(imu(1, 200),)),
+            self.now,
+        )
+        self.assertEqual([i.code for i in issues], ["frame_discarded_no_imu"])
+        self.assertIn("frame-1", issues[0].detail)
+        self.assertEqual(b.snapshot().frame_sequences, (2,))
+        self.assertEqual(dict(b.snapshot().released_through), {"one": 1, "two": 1})
+        request = present(b.acquire())
+        self.assertEqual(request.sequence, 2)
+        self.assertEqual(request.imu_samples, (imu(1, 200),))
+        for model_id in b.model_ids:
+            b.complete(model_id, request.sequence)
+        self.assertEqual(b.snapshot().frame_sequences, ())
+        self.assertEqual(dict(b.snapshot().released_through), {"one": 2, "two": 2})
+
+    def test_waits_for_delayed_imu_until_its_stream_passes_the_frame(self) -> None:
+        b = buffer()
+        issues = b.append(
+            SensorInputs(frames=(frame(1, 100),), imu_samples=(imu(1, 89),)),
+            self.now,
+        )
+        self.assertEqual(issues, ())
+        self.assertIsNone(b.acquire())
+        self.assertEqual(b.snapshot().frame_sequences, (1,))
+        issues = b.append(SensorInputs(imu_samples=(imu(2, 90),)), self.now)
+        self.assertEqual(issues, ())
+        self.assertEqual(present(b.acquire()).sequence, 1)
+
+    def test_rejected_imu_does_not_make_waiting_frame_unrecoverable(self) -> None:
+        b = buffer()
+        b.append(SensorInputs(frames=(frame(1, 100),)), self.now)
+        bad = replace(imu(1, 200), meta=replace(meta("bad", 200), session_id="foreign"))
+        issues = b.append(SensorInputs(imu_samples=(bad,)), self.now)
+        self.assertEqual([i.code for i in issues], ["input_buffer_rejected"])
+        self.assertEqual(b.snapshot().frame_sequences, (1,))
+        b.append(SensorInputs(imu_samples=(imu(2, 100),)), self.now)
+        self.assertEqual(present(b.acquire()).sequence, 1)
+
+    def test_later_imu_preserves_older_frames_with_a_matching_sample(self) -> None:
+        b = buffer()
+        issues = b.append(
+            SensorInputs(
+                frames=(frame(1, 100), frame(2, 200)),
+                imu_samples=(imu(1, 100), imu(2, 200)),
+            ),
+            self.now,
+        )
+        self.assertEqual(issues, ())
+        first, second = present(b.acquire()), present(b.acquire())
+        self.assertEqual(first.sequence, 1)
+        self.assertEqual(first.imu_samples, (imu(1, 100),))
+        self.assertEqual(second.sequence, 2)
+
+    def test_discard_does_not_release_earlier_active_input_or_block_later_input(
+        self,
+    ) -> None:
+        b = buffer()
+        b.append(
+            SensorInputs(frames=(frame(1, 100),), imu_samples=(imu(1, 100),)), self.now
+        )
+        first = present(b.acquire())
+        b.complete("one", first.sequence)
+        b.append(SensorInputs(frames=(frame(2, 200),)), self.now)
+        issues = b.append(
+            SensorInputs(frames=(frame(3, 300),), imu_samples=(imu(2, 300),)),
+            self.now,
+        )
+        self.assertEqual([i.code for i in issues], ["frame_discarded_no_imu"])
+        self.assertEqual(b.snapshot().frame_sequences, (1, 2, 3))
+        self.assertEqual(dict(b.snapshot().released_through), {"one": 2, "two": 0})
+        self.assertEqual(first.imu_samples, (imu(1, 100),))
+        self.assertEqual(b.append(SensorInputs(), self.now), ())
+        third = present(b.acquire())
+        self.assertEqual(third.sequence, 3)
+        for model_id in b.model_ids:
+            b.complete(model_id, third.sequence)
+        self.assertEqual(b.snapshot().active_sequences, (1,))
+        self.assertEqual(b.snapshot().frame_sequences, (1, 2, 3))
+        with self.assertRaises(ValueError):
+            b.complete("one", 2)
+        b.complete("two", first.sequence)
+        self.assertEqual(b.snapshot().frame_sequences, ())
+        self.assertEqual(dict(b.snapshot().released_through), {"one": 3, "two": 3})
+
+    def test_full_buffer_recovers_after_imu_resumes(self) -> None:
+        b = buffer(max_frames=2)
+        b.append(SensorInputs(frames=(frame(1, 100), frame(2, 110))), self.now)
+        issues = b.append(
+            SensorInputs(frames=(frame(3, 200),), imu_samples=(imu(1, 200),)),
+            self.now,
+        )
+        self.assertEqual([i.code for i in issues].count("frame_discarded_no_imu"), 2)
+        self.assertEqual(b.snapshot().frame_sequences, ())
+        b.append(
+            SensorInputs(frames=(frame(4, 210),), imu_samples=(imu(2, 210),)),
+            self.now,
+        )
+        request = present(b.acquire())
+        self.assertEqual(request.frame.meta.record_id, "frame-4")
+        for model_id in b.model_ids:
+            b.complete(model_id, request.sequence)
+        self.assertEqual(b.snapshot().frame_sequences, ())
+        self.assertEqual(
+            dict(b.snapshot().released_through),
+            {"one": request.sequence, "two": request.sequence},
+        )
+
+    def test_recovery_keeps_frame_and_imu_storage_bounded_over_100_cycles(self) -> None:
+        b = buffer(max_imu=2)
+        b.append(SensorInputs(frames=(frame(1, 100),)), self.now)
+        for sequence in range(2, 102):
+            at = sequence * 100
+            now = replace(self.now, ns=at)
+            b.append(
+                SensorInputs(
+                    frames=(frame(sequence, at),), imu_samples=(imu(sequence, at),)
+                ),
+                now,
+            )
+            request = present(b.acquire())
+            self.assertEqual(request.sequence, sequence)
+            for model_id in b.model_ids:
+                b.complete(model_id, request.sequence)
+            self.assertEqual(b.snapshot().frame_sequences, ())
+            self.assertLessEqual(b.snapshot().imu_count, b.max_imu_samples)
+        self.assertEqual(dict(b.snapshot().released_through), {"one": 101, "two": 101})
+
     def test_foreign_session_unmapped_clock_future_and_old_inputs_are_rejected(
         self,
     ) -> None:
@@ -236,11 +371,7 @@ class InferenceInputBufferTests(unittest.TestCase):
                 b = buffer()
                 b.append(SensorInputs(frames=(frame(1, 100),)), self.now)
                 issues = b.append(
-                    SensorInputs(
-                        frames=(
-                            replace(frame(2, 110), meta=bad),
-                        )
-                    ),
+                    SensorInputs(frames=(replace(frame(2, 110), meta=bad),)),
                     self.now,
                 )
                 self.assertEqual(len(issues), 1)
@@ -389,6 +520,81 @@ class InputPipelineTests(unittest.TestCase):
         self.assertIsNotNone(state.hardware.latest_imu)
         self.assertEqual(self.buffer.snapshot().frame_sequences, ())
         self.assertEqual(state.hardware.issues, ())
+
+    def test_imu_recovery_runs_both_models_and_records_the_discard(self) -> None:
+        class EmptyImu:
+            def read_samples(self) -> tuple[ImuSample, ...]:
+                return ()
+
+        self.collector.imu_reader = EmptyImu()
+        self.collector.collect()
+        self.inferencer.infer()
+        self.clock.advance(200_000_000)
+        self.collector.imu_reader = self.imu
+        state = self.collector.collect()
+        dropped = [
+            i for i in state.hardware.issues if i.code == "frame_discarded_no_imu"
+        ]
+        self.assertEqual(len(dropped), 1)
+        self.assertEqual(self.evidence.records[-1].issues, state.hardware.issues)
+        self.assertEqual(self.evidence.records[-1].operation, "collect")
+        state = self.inferencer.infer()
+        one, two = (self.models[name].calls[-1] for name in ("model-1", "model-2"))
+        self.assertIs(one, two)
+        self.assertEqual(one.sequence, 2)
+        self.assertEqual(one.imu_samples[-1].meta.aligned_at, one.frame.meta.aligned_at)
+        self.assertEqual(state.perception.issues, ())
+        self.assertEqual(self.buffer.snapshot().frame_sequences, ())
+
+    def test_imu_recovery_without_camera_input_retires_the_unusable_frame(self) -> None:
+        class EmptySensors:
+            def read_samples(self) -> tuple[ImuSample, ...]:
+                return ()
+
+            def read_frames(self) -> tuple[CameraFrame, ...]:
+                return ()
+
+        self.collector.imu_reader = EmptySensors()
+        self.collector.collect()
+        self.collector.imu_reader = self.imu
+        self.collector.camera_reader = EmptySensors()
+        self.clock.advance(200_000_000)
+        state = self.collector.collect()
+        self.assertIn("frame_discarded_no_imu", {i.code for i in state.hardware.issues})
+        self.assertEqual(self.buffer.snapshot().frame_sequences, ())
+        self.inferencer.infer()
+        self.assertTrue(all(not model.calls for model in self.models.values()))
+        self.collector.camera_reader = self.camera
+        self.clock.advance(50_000_000)
+        self.collector.collect()
+        self.inferencer.infer()
+        self.assertTrue(
+            all(model.calls[-1].sequence == 2 for model in self.models.values())
+        )
+
+    def test_collection_recovers_from_a_buffer_filled_during_imu_outage(self) -> None:
+        class EmptyImu:
+            def read_samples(self) -> tuple[ImuSample, ...]:
+                return ()
+
+        self.collector.imu_reader = EmptyImu()
+        for _ in range(self.buffer.max_frames):
+            self.collector.collect()
+            self.inferencer.infer()
+            self.clock.advance(200_000_000)
+        self.collector.imu_reader = self.imu
+        state = self.collector.collect()
+        self.assertEqual(
+            [i.code for i in state.hardware.issues].count("frame_discarded_no_imu"),
+            self.buffer.max_frames,
+        )
+        self.assertEqual(self.buffer.snapshot().frame_sequences, ())
+        self.inferencer.infer()
+        self.clock.advance(200_000_000)
+        self.collector.collect()
+        self.inferencer.infer()
+        self.assertTrue(all(len(model.calls) == 1 for model in self.models.values()))
+        self.assertEqual(self.buffer.snapshot().frame_sequences, ())
 
     def test_no_new_imu_samples_still_collects_camera_frames(self) -> None:
         class EmptyImu:
