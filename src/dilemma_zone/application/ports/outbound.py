@@ -81,8 +81,7 @@ class ReadDecelerationPolicyPort(Protocol):
     def read_policy(self, context: DrivingContext) -> DecelerationPolicy: ...
 
 
-
-class EvaluateDilemmaZonePort(Protocol):
+class CalculateDilemmaZoneConditionsPort(Protocol):
     """정지·통과 조건의 계산을 교체 가능한 외부 알고리즘에 맡긴다.
 
     UC-02가 검증한 관측·판정 시각·설정을 DilemmaZoneInput으로 전달하고,
@@ -94,7 +93,7 @@ class EvaluateDilemmaZonePort(Protocol):
     실행 실패는 예외로 알리며, UC-02가 이를 판단불가 사유로 기록한다.
     """
 
-    def evaluate(self, request: DilemmaZoneInput) -> DilemmaZoneResult: ...
+    def calculate(self, request: DilemmaZoneInput) -> DilemmaZoneResult: ...
 
 
 class NotificationPort(Protocol):
@@ -115,8 +114,8 @@ class OutputPort(Protocol):
     """공통 주행상태의 한 스냅샷을 화면 등의 출력 수단으로 전달한다.
 
     UC-04가 호출하고 화면·모니터링 어댑터가 구현한다. request.snapshot에서
-    관측·처리 상태를 읽고, 현재 유효한 판정은 current_assessment로 확인한다.
-    current_assessment가 None이면 대기·만료 상태를 구분해 표시한다.
+    관측·처리 상태를 읽고, 현재 유효한 판정은 current_decision로 확인한다.
+    current_decision가 None이면 대기·만료 상태를 구분해 표시한다.
     표시 형식은 어댑터에서 정하며, 출력 실패는 예외로 알린다.
     """
 
@@ -128,7 +127,7 @@ class EvidencePort(Protocol):
 
     UC-01~04가 호출하고 파일·DB·시험용 메모리 기록 어댑터가 구현한다.
     record의 작업 종류·시각·스냅샷·실패 사유를 함께 기록한다. 판정 작업에서는
-    별도의 assessment도 보존해, 새 관측 때문에 폐기된 결과를 추적할 수 있다.
+    별도의 decision도 보존해, 새 관측 때문에 폐기된 결과를 추적할 수 있다.
     기록 예외는 앱이 recording_issue에 남기며 판정·전달 결과와 구분한다.
     """
 

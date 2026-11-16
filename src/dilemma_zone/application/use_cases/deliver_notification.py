@@ -60,23 +60,23 @@ class DeliverNotificationService(DeliverNotificationPort):
         with self.store.notification_lock:
             state = self.store.snapshot()
             now = self.clock.now()
-            assessment = state.current_assessment(now)
+            decision = state.current_decision(now)
             issues: tuple[Issue, ...]
-            if assessment is None:
+            if decision is None:
                 judgement = Judgement.UNDETERMINED
                 intent = NotificationIntent.UNDETERMINED
                 issues = (
                     Issue(
-                        code="assessment_pending_or_expired",
-                        detail="no current assessment for this observation version and time",
+                        code="decision_pending_or_expired",
+                        detail="no current decision for this observation version and time",
                     ),
                 )
-                if state.assessment is not None:
-                    issues += state.assessment.issues
+                if state.decision is not None:
+                    issues += state.decision.issues
             else:
-                judgement = assessment.judgement
-                intent = assessment.notification
-                issues = assessment.issues
+                judgement = decision.judgement
+                intent = decision.notification
+                issues = decision.issues
             signal = state.observations.signal
             event_id = (
                 signal.value.yellow_event_id
@@ -119,12 +119,12 @@ class DeliverNotificationService(DeliverNotificationPort):
                 semantic_key=semantic_key,
                 requested_at=now,
                 state_version=state.version,
-                assessment_version=state.assessment_version,
+                decision_version=state.decision_version,
                 context=state.observations.context,
                 judgement=judgement,
                 intent=intent,
                 issues=issues,
-                assessment=assessment,
+                decision=decision,
             )
             failure: tuple[Issue, ...] = ()
             try:
@@ -140,7 +140,7 @@ class DeliverNotificationService(DeliverNotificationPort):
                 delivery_key=delivery_key,
                 semantic_key=semantic_key,
                 state_version=state.version,
-                assessment_version=state.assessment_version,
+                decision_version=state.decision_version,
                 processed_at=self.clock.now(),
                 success=not failure,
                 issues=failure,

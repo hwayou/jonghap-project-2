@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from dilemma_zone.adapter_factory import build_adapters
 from dilemma_zone.adapters.outbound.console import ConsoleOutput
 from dilemma_zone.adapters.outbound.deceleration import FixedDecelerationPolicyAdapter
-from dilemma_zone.adapters.simulation import InjectedDecisionAlgorithm, MemoryOutput
+from dilemma_zone.adapters.simulation import InjectedConditionCalculator, MemoryOutput
 from dilemma_zone.application.contracts import OutputRequest
 from dilemma_zone.bootstrap import build_application, run_application
 from dilemma_zone.demo import run_demo
@@ -62,9 +62,9 @@ class BootstrapTests(unittest.TestCase):
             run_application(app)
         self.assertEqual(output.getvalue(), "")
         self.assertEqual(app.store.snapshot().session_id, "configured-session")
-        assessment = app.store.snapshot().assessment
-        assert assessment is not None
-        self.assertEqual(assessment.judgement, "stop_only")
+        decision = app.store.snapshot().decision
+        assert decision is not None
+        self.assertEqual(decision.judgement, "stop_only")
         assert isinstance(adapters.output, MemoryOutput)
         self.assertEqual(len(adapters.output.requests), 1)
 
@@ -129,7 +129,7 @@ class BootstrapTests(unittest.TestCase):
     def test_demo_uses_the_same_builder_to_run_all_four_cases(self) -> None:
         settings = read_settings()
         adapters = build_adapters(settings)
-        assert isinstance(adapters.algorithm, InjectedDecisionAlgorithm)
+        assert isinstance(adapters.algorithm, InjectedConditionCalculator)
         output = io.StringIO()
         with redirect_stdout(output):
             run_demo(build_application(adapters, settings), adapters.algorithm)
@@ -139,7 +139,7 @@ class BootstrapTests(unittest.TestCase):
             ["stop_only", "pass_only", "both", "neither"],
         )
 
-    def test_console_does_not_display_a_stale_assessment_as_current(self) -> None:
+    def test_console_does_not_display_a_stale_decision_as_current(self) -> None:
         settings = read_settings()
         settings = replace(
             settings, adapters=replace(settings.adapters, output="memory")
@@ -147,21 +147,20 @@ class BootstrapTests(unittest.TestCase):
         app = build_application(build_adapters(settings), settings)
         run_application(app)
         snapshot = app.store.snapshot()
-        self.assertIsNotNone(snapshot.assessment)
+        self.assertIsNotNone(snapshot.decision)
         output = io.StringIO()
         with redirect_stdout(output):
             ConsoleOutput().output(
                 OutputRequest(
                     requested_at=settings.clock,
                     snapshot=snapshot,
-                    current_assessment=None,
+                    current_decision=None,
                 )
             )
         record = json.loads(output.getvalue())
         self.assertIsNone(record["judgement"])
         self.assertIsNone(record["can_stop"])
         self.assertIsNone(record["deceleration_policy"])
-
 
     def test_custom_deceleration_policy_is_selected_and_recorded(self) -> None:
         settings = read_settings()
@@ -180,9 +179,9 @@ class BootstrapTests(unittest.TestCase):
         app = build_application(adapters, settings)
         with redirect_stdout(io.StringIO()):
             run_application(app)
-        assessment = app.store.snapshot().assessment
-        assert assessment is not None and assessment.request is not None
-        self.assertEqual(assessment.request.deceleration_policy, policy)
+        decision = app.store.snapshot().decision
+        assert decision is not None and decision.request is not None
+        self.assertEqual(decision.request.deceleration_policy, policy)
 
     def test_toml_policy_validation_and_old_deceleration_setting(self) -> None:
         original = files("dilemma_zone").joinpath("default.toml").read_text()

@@ -15,7 +15,7 @@
 | [application/observation_validation.py](src/dilemma_zone/application/observation_validation.py) | 관측의 세션·시계·유효기간·수치 검증 |
 | [use_cases/collect_hardware.py](src/dilemma_zone/application/use_cases/collect_hardware.py) | UC-01A: 입력 취득·버퍼 보관과 하드웨어 관측 갱신 |
 | [use_cases/infer_models.py](src/dilemma_zone/application/use_cases/infer_models.py) | UC-01B: 같은 입력으로 두 모델 호출, 결과 취합과 모델 관측 갱신 |
-| [use_cases/evaluate_driving_state.py](src/dilemma_zone/application/use_cases/evaluate_driving_state.py) | UC-02: 관측 검증, 외부 판정 포트·내부 알림 정책 호출, 결과 반영 |
+| [use_cases/decide_dilemma_zone.py](src/dilemma_zone/application/use_cases/decide_dilemma_zone.py) | UC-02: 관측 검증, 외부 판정 포트·내부 알림 정책 호출, 결과 반영 |
 | [use_cases/deliver_notification.py](src/dilemma_zone/application/use_cases/deliver_notification.py) | UC-03: 알림 전달·반복 제어와 처리 결과 기록 |
 | [use_cases/output_driving_state.py](src/dilemma_zone/application/use_cases/output_driving_state.py) | UC-04: 상태 출력과 처리 결과 기록 |
 | [domain/notification_policy.py](src/dilemma_zone/domain/notification_policy.py) | 정지·통과 네 조합과 판단불가를 요구 알림 상태로 변환 |
@@ -65,11 +65,16 @@ mypy src tests
 | 카메라 입력 (`camera`) | `synthetic` |
 | IMU 입력 (`imu`) | `synthetic` |
 | 속도 | `replay` |
+| 감속도 정책 (`deceleration_policy`) | `fixed` |
 | 모델 1·2, 판정 알고리즘 | `injected` |
 | 알림·근거 기록 | `memory` |
 | 출력 | `console`, `memory` |
 
 예를 들어 `output = "memory"`로 바꾸면 콘솔 출력 대신 메모리에 출력 요청을 보관합니다. 새 어댑터를 구현하면 `adapter_factory.py`의 해당 역할에 생성 함수를 등록하고 설정에서 선택합니다. 지원하지 않는 이름은 오류로 알립니다. 기본 설정은 시험용이며 실제 차량의 운영 기준값은 아닙니다.
+
+감속도는 `[deceleration_policy]`에서 값(`deceleration_mps2`)·버전·출처·적용 조건을 함께 설정합니다. 기본 고정 어댑터는 [FHWA Traffic Signal Timing Manual, 5.3.2절](https://ops.fhwa.dot.gov/publications/fhwahop08024/chapter5.htm)의 황색신호 대응 기준 10 ft/s²를 3.048 m/s²로 환산한 정책을 반환합니다. 노면·경사·차량별 제동 능력을 추정하거나 보장하는 값은 아닙니다. `applicability`는 명시한 가정이며 센서로 확인한 적용 여부가 아닙니다.
+
+기존 TOML의 `[parameters].deceleration_mps2`는 `[deceleration_policy]`로 옮기고 `[adapters]`에 `deceleration_policy = "fixed"`를 추가해야 합니다. 외부 알고리즘은 `request.deceleration_policy.deceleration_mps2`를 읽고, 결과의 `deceleration_policy_version`에 요청한 정책 버전을 반환합니다.
 
 ### 현재 구현의 계약
 
@@ -78,7 +83,8 @@ mypy src tests
 - **모델 추론:** `ModelInferencePort`를 구현한 두 모델에 같은 불변 `ModelInput`을 전달합니다. 현재는 순차 호출하고, 모델 ID·입력 순번·프레임 ID·입력 시각이 대응하는 결과만 반영합니다. 실패한 모델의 과거 결과를 새 입력에 섞지 않으며, 실패·관측 충돌 시 UC-02는 판단불가로 처리합니다.
 - **입력 버퍼:** 프레임·IMU 수, 동시 처리 입력 수와 IMU 조회 구간은 생성자에 주입합니다. 한도 도달 시 새 입력을 거절하고 수집 실패 사유에 기록합니다. 대기 프레임이 없을 때 IMU는 최근 표본만 용량 내에서 유지합니다. 모델별 연속 사용 종료·폐기 지점 중 가장 이른 지점까지 프레임을 해제하며, 중복 완료를 거절합니다. 대응 IMU가 아직 도착할 수 있으면 추론을 기다립니다. 순서대로 수용한 IMU 시각이 프레임 시각을 지났고 조회 구간에 표본이 없는 미사용 프레임은 폐기합니다. `frame_discarded_no_imu` 사유를 수집 근거에 남기고 모든 모델의 해제 경계에 반영해 이후 정상 프레임을 처리합니다. 사용 중인 프레임은 폐기하지 않습니다. 버퍼 포화 상태에서 복구한 수집 주기의 새 프레임은 기존 용량 정책에 따라 거절될 수 있으나, 폐기 후 다음 입력부터 다시 수용합니다.
 - **입력 검증:** 세션·진행 방향·대상·시계 대응·미래 시각·유효기간·허용 시차를 확인합니다. 모델 결과의 관측 시각뿐 아니라 실제 입력 프레임의 시각도 검사합니다. 필수 입력이 부족하면 판정 알고리즘을 호출하지 않습니다. 시간 보정이나 외삽은 수행하지 않습니다.
-- **판정 주입:** `EvaluateDilemmaZonePort`는 정지·통과 조건을 반환합니다. 앱 코어에는 정지거리 수식이나 추론 모델을 구현하지 않았습니다. 데모 알고리즘은 지정한 결과만 반환합니다.
+- **판정 주입:** `CalculateDilemmaZoneConditionsPort`는 정지·통과 조건을 반환합니다. 앱 코어에는 정지거리 수식이나 추론 모델을 구현하지 않았습니다. 데모 알고리즘은 지정한 결과만 반환합니다.
+- **감속도 정책:** UC-02는 관측 검증과 판정 구간 확인 후 `ReadDecelerationPolicyPort.read_policy(context)`를 한 번 호출합니다. `FixedDecelerationPolicyAdapter`가 반환한 불변 `DecelerationPolicy`를 계산 입력에 넣고, 계산 결과의 정책 버전도 대조합니다. 현재 IMU 가속도와 계산에 가정하는 양수 감속도를 구분합니다. 조회 실패·잘못된 반환값은 `deceleration_policy_failed`로 기록하고 판단불가로 처리합니다. 정책은 `decision.request`를 통해 알림·출력·근거 기록에 보존되며 콘솔에도 표시됩니다.
 - **버전 대응:** 하드웨어·모델 영역은 별도 갱신 연산과 버전을 사용합니다. UC-02는 두 영역의 읽기 전용 `observations`를 사용합니다. 원본 입력이나 판정에 사용하지 않는 최신 IMU만 바뀌면 판정을 무효화하지 않습니다. 새 프레임의 모델 결과를 반영하거나 판정 입력·모델 실패 상태가 바뀌면 관측 버전을 갱신하고, 과거 판정을 현재 결과로 사용하지 않습니다.
 - **알림 전달:** 같은 접근·신호 사건·알림 상태의 성공한 전달은 주입한 반복 정책으로 제어합니다. 실패 재시도에는 같은 `delivery_key`를 사용하며, 어댑터가 이를 중복 제거에 사용합니다. 판단불가는 별도 상태로 전달하고 실제 표현은 어댑터에서 정합니다.
 - **상태·기록:** 각 유스케이스는 독립적으로 호출할 수 있습니다. 주행상태는 메모리에 보관하고, 외부 호출 동안 상태 잠금을 유지하지 않습니다. 판정·알림·출력·근거 기록의 실패를 구분합니다. 전달 계약의 `state_version`은 처리에 사용한 전체 주행상태 버전입니다.

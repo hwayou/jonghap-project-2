@@ -27,8 +27,6 @@ from dilemma_zone.application.state import DrivingStateStore, record_evidence
 class CollectHardwareService(CollectHardwarePort):
     """추론에 필요한 데이터를 수집하여 저장한다.
 
-    같은 센서·버퍼를 사용하는 수집 서비스는 앱 조립 시 한 인스턴스로 구성한다.
-
     Attributes:
 
         [데이터 보관]
@@ -72,12 +70,13 @@ class CollectHardwareService(CollectHardwarePort):
 
     def collect(self) -> DrivingState:
         """데이터를 수집하고 버퍼·주행상태·처리 기록에 반영한다.
-            1. RGB·depth 프레임 수집
-            2. IMU 수집
-            3. 속도 수집
-            4. 추론 입력 버퍼 저장
-            5. 주행상태 갱신
-            6. 수집 결과 로그 저장
+
+        1. RGB·depth 프레임 수집
+        2. IMU 수집
+        3. 속도 수집
+        4. 추론 입력 버퍼 저장
+        5. 주행상태 갱신
+        6. 수집 결과 로그 저장
         """
         with self._collection_lock:
             previous_speed = self.state_store.snapshot().hardware.speed

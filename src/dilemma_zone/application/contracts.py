@@ -259,7 +259,7 @@ class ModelInput:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class PerceptionObservations:
-    """Provisional projection into the existing assessment contract, not raw detections."""
+    """Provisional projection into the existing decision contract, not raw detections."""
 
     direction: Observation[DrivingContext] | None = None
     signal: Observation[SignalState] | None = None
@@ -336,7 +336,6 @@ class DecelerationPolicy:
             raise ValueError("deceleration must be finite and positive in m/s²")
 
 
-
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DilemmaParameters:
     version: str
@@ -395,7 +394,7 @@ class DilemmaZoneInput:
     observation_version: int
     context: DrivingContext
     yellow_event_id: str
-    evaluated_at: TimePoint
+    decided_at: TimePoint
     speed_mps: float
     distance_m: float
     arrival_time_s: float | None
@@ -438,11 +437,34 @@ class DilemmaZoneResult:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class Assessment:
+class DilemmaZoneDecision:
+    """정지·통과 조건과 알림·복구 정책을 종합한 딜레마존 결정이다.
+
+    Attributes:
+
+        [판정 대상]
+        observation_version: 판정에 사용한 관측 버전
+        context:             진행 방향 및 판정 대상 정보
+        yellow_event_id:     판정 대상 황색 신호 사건 ID
+
+        [판정 결과]
+        judgement:           정지·통과 가능 조합 및 판단불가·범위 밖 분류
+        notification:        판정 결과에 따른 요구 알림 상태
+
+        [유효기간]
+        decided_at:          결정 시각
+        valid_until:         판정 유효기간의 종료 시각
+
+        [판정 근거]
+        issues:              입력·계산·복구 규칙의 실패 사유
+        request:             외부 판정 알고리즘에 전달한 입력
+        result:              외부 판정 알고리즘의 반환 결과
+    """
+
     observation_version: int
     context: DrivingContext | None
     yellow_event_id: str | None
-    evaluated_at: TimePoint
+    decided_at: TimePoint
     valid_until: TimePoint
     judgement: Judgement
     notification: NotificationIntent
@@ -456,7 +478,7 @@ class DeliveryReceipt:
     delivery_key: str
     semantic_key: str
     state_version: int
-    assessment_version: int
+    decision_version: int
     processed_at: TimePoint
     success: bool
     issues: tuple[Issue, ...] = ()
@@ -472,12 +494,12 @@ class DrivingState:
         session_id:            주행 세션 ID
         version:               전체 상태 버전
         observation_version:   판정에 사용하는 관측 버전
-        assessment_version:    판정 결과 반영 버전
+        decision_version:      판정 결과 반영 버전
 
         [관측·판정]
         hardware:              속도·최신 IMU 및 수집 상태
         perception:            모델 관측 및 추론 처리 상태
-        assessment:            마지막으로 반영한 판정 결과
+        decision:              마지막으로 반영한 딜레마존 결정
 
         [처리 기록]
         notification_delivery: 마지막 알림 전달 결과
@@ -488,10 +510,10 @@ class DrivingState:
     session_id: str
     version: int = 0
     observation_version: int = 0
-    assessment_version: int = 0
+    decision_version: int = 0
     hardware: HardwareState = field(default_factory=HardwareState)
     perception: PerceptionState = field(default_factory=PerceptionState)
-    assessment: Assessment | None = None
+    decision: DilemmaZoneDecision | None = None
     notification_delivery: DeliveryReceipt | None = None
     output_delivery: DeliveryReceipt | None = None
     recording_issue: Issue | None = None
@@ -507,15 +529,19 @@ class DrivingState:
             motion=p.motion,
         )
 
-    def current_assessment(self, now: TimePoint) -> Assessment | None:
-        a = self.assessment
+    def current_decision(self, now: TimePoint) -> DilemmaZoneDecision | None:
+        decision = self.decision
         if (
-            a is not None
-            and a.observation_version == self.observation_version
-            and a.evaluated_at.clock_id == now.clock_id == a.valid_until.clock_id
-            and a.evaluated_at.ns <= now.ns <= a.valid_until.ns
+            decision is not None
+            and decision.observation_version == self.observation_version
+            and (
+                decision.decided_at.clock_id
+                == now.clock_id
+                == decision.valid_until.clock_id
+            )
+            and decision.decided_at.ns <= now.ns <= decision.valid_until.ns
         ):
-            return a
+            return decision
         return None
 
 
@@ -525,25 +551,25 @@ class NotificationRequest:
     semantic_key: str
     requested_at: TimePoint
     state_version: int
-    assessment_version: int
+    decision_version: int
     context: DrivingContext | None
     judgement: Judgement
     intent: NotificationIntent
     issues: tuple[Issue, ...]
-    assessment: Assessment | None
+    decision: DilemmaZoneDecision | None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OutputRequest:
     requested_at: TimePoint
     snapshot: DrivingState
-    current_assessment: Assessment | None
+    current_decision: DilemmaZoneDecision | None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class EvidenceRecord:
-    operation: Literal["collect", "infer", "evaluate", "notify", "output"]
+    operation: Literal["collect", "infer", "decide", "notify", "output"]
     recorded_at: TimePoint
     snapshot: DrivingState
     issues: tuple[Issue, ...] = ()
-    assessment: Assessment | None = None
+    decision: DilemmaZoneDecision | None = None

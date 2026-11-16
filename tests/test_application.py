@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 from dilemma_zone.adapters.inbound.runtime import DrivingRuntime
 from dilemma_zone.adapters.outbound.deceleration import FixedDecelerationPolicyAdapter
 from dilemma_zone.adapters.simulation import (
-    InjectedDecisionAlgorithm,
+    InjectedConditionCalculator,
     ManualClock,
     MemoryEvidence,
     MemoryNotifications,
@@ -38,11 +38,11 @@ from dilemma_zone.application.contracts import (
 from dilemma_zone.application.inference_input_buffer import InferenceInputBuffer
 from dilemma_zone.application.state import DrivingStateStore
 from dilemma_zone.application.use_cases.collect_hardware import CollectHardwareService
+from dilemma_zone.application.use_cases.decide_dilemma_zone import (
+    DilemmaZoneDecisionService,
+)
 from dilemma_zone.application.use_cases.deliver_notification import (
     DeliverNotificationService,
-)
-from dilemma_zone.application.use_cases.evaluate_driving_state import (
-    EvaluateDrivingStateService,
 )
 from dilemma_zone.application.use_cases.infer_models import InferModelsService
 from dilemma_zone.application.use_cases.output_driving_state import (
@@ -87,7 +87,7 @@ class ApplicationTests(unittest.TestCase):
         self.evidence = MemoryEvidence()
         self.notifications = MemoryNotifications()
         self.display = MemoryOutput()
-        self.algorithm = InjectedDecisionAlgorithm(True, False)
+        self.algorithm = InjectedConditionCalculator(True, False)
         self.validation = ValidationPolicy(
             max_age_ns=5_000_000_000,
             max_skew_ns=500_000_000,
@@ -148,7 +148,7 @@ class ApplicationTests(unittest.TestCase):
             models=self.models,
             evidence=self.evidence,
         )
-        self.evaluator = EvaluateDrivingStateService(
+        self.decider = DilemmaZoneDecisionService(
             store=self.store,
             clock=self.clock,
             algorithm=self.algorithm,
@@ -176,48 +176,46 @@ class ApplicationTests(unittest.TestCase):
         self.collector.collect()
         return self.inferencer.infer()
 
-    def evaluate(self) -> Judgement:
+    def decide(self) -> Judgement:
         self.collect()
-        return present(self.evaluator.evaluate().assessment).judgement
+        return present(self.decider.decide().decision).judgement
 
     def codes(self) -> set[str]:
-        return {
-            issue.code for issue in present(self.store.snapshot().assessment).issues
-        }
+        return {issue.code for issue in present(self.store.snapshot().decision).issues}
 
     def test_deceleration_policy_is_queried_once_and_preserved_in_evidence(
         self,
     ) -> None:
         reader = Mock(wraps=self.policy_reader)
-        self.evaluator.deceleration_policy_reader = reader
-        self.assertEqual(self.evaluate(), Judgement.STOP_ONLY)
+        self.decider.deceleration_policy_reader = reader
+        self.assertEqual(self.decide(), Judgement.STOP_ONLY)
         reader.read_policy.assert_called_once_with(self.sources.current.context)
-        assessment = present(self.store.snapshot().assessment)
-        request = present(assessment.request)
+        decision = present(self.store.snapshot().decision)
+        request = present(decision.request)
         self.assertIs(request.deceleration_policy, self.deceleration_policy)
         self.assertEqual(
-            present(assessment.result).deceleration_policy_version,
+            present(decision.result).deceleration_policy_version,
             self.deceleration_policy.version,
         )
-        self.assertEqual(self.evidence.records[-1].assessment, assessment)
+        self.assertEqual(self.evidence.records[-1].decision, decision)
         self.notifier.deliver()
         self.output.output()
-        self.assertEqual(self.notifications.requests[-1].assessment, assessment)
-        self.assertEqual(self.display.requests[-1].current_assessment, assessment)
+        self.assertEqual(self.notifications.requests[-1].decision, decision)
+        self.assertEqual(self.display.requests[-1].current_decision, decision)
 
-    def test_policy_failure_replaces_previous_assessment_without_calling_algorithm(
+    def test_policy_failure_replaces_previous_decision_without_calling_algorithm(
         self,
     ) -> None:
-        self.evaluate()
+        self.decide()
         reader = Mock()
         reader.read_policy.side_effect = OSError("policy unavailable")
-        self.evaluator.deceleration_policy_reader = reader
-        assessment = present(self.evaluator.evaluate().assessment)
-        self.assertEqual(assessment.judgement, Judgement.UNDETERMINED)
+        self.decider.deceleration_policy_reader = reader
+        decision = present(self.decider.decide().decision)
+        self.assertEqual(decision.judgement, Judgement.UNDETERMINED)
         self.assertIn("deceleration_policy_failed", self.codes())
         self.assertEqual(len(self.algorithm.calls), 1)
-        self.assertIsNone(assessment.request)
-        self.assertIsNone(assessment.result)
+        self.assertIsNone(decision.request)
+        self.assertIsNone(decision.result)
         self.notifier.deliver()
         self.assertEqual(
             self.notifications.requests[-1].intent, NotificationIntent.UNDETERMINED
@@ -228,8 +226,8 @@ class ApplicationTests(unittest.TestCase):
             with self.subTest(response=response):
                 reader = Mock()
                 reader.read_policy.return_value = response
-                self.evaluator.deceleration_policy_reader = reader
-                self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+                self.decider.deceleration_policy_reader = reader
+                self.assertEqual(self.decide(), Judgement.UNDETERMINED)
                 self.assertIn("deceleration_policy_failed", self.codes())
                 self.assertEqual(self.algorithm.calls, [])
 
@@ -252,7 +250,7 @@ class ApplicationTests(unittest.TestCase):
             ),
         )
         reader = Mock()
-        self.evaluator.deceleration_policy_reader = reader
+        self.decider.deceleration_policy_reader = reader
         for observations, expected in zip(
             cases,
             (Judgement.UNDETERMINED, Judgement.OUT_OF_SCOPE, Judgement.OUT_OF_SCOPE),
@@ -260,7 +258,7 @@ class ApplicationTests(unittest.TestCase):
         ):
             with self.subTest(expected=expected):
                 self.sources.current = observations
-                self.assertEqual(self.evaluate(), expected)
+                self.assertEqual(self.decide(), expected)
         reader.read_policy.assert_not_called()
         self.assertEqual(self.algorithm.calls, [])
 
@@ -274,11 +272,11 @@ class ApplicationTests(unittest.TestCase):
         )
         reader = Mock()
         reader.read_policy.side_effect = [self.deceleration_policy, second]
-        self.evaluator.deceleration_policy_reader = reader
-        self.evaluate()
-        before = present(self.store.snapshot().assessment)
-        self.evaluator.evaluate()
-        after = present(self.store.snapshot().assessment)
+        self.decider.deceleration_policy_reader = reader
+        self.decide()
+        before = present(self.store.snapshot().decision)
+        self.decider.decide()
+        after = present(self.store.snapshot().decision)
         self.assertEqual(reader.read_policy.call_count, 2)
         self.assertIs(
             present(before.request).deceleration_policy, self.deceleration_policy
@@ -288,29 +286,29 @@ class ApplicationTests(unittest.TestCase):
             present(after.result).deceleration_policy_version, second.version
         )
         self.assertEqual(before.observation_version, after.observation_version)
-        self.assertIn(before, [record.assessment for record in self.evidence.records])
+        self.assertIn(before, [record.decision for record in self.evidence.records])
 
     def test_algorithm_result_with_another_policy_version_is_rejected(self) -> None:
-        evaluate = self.algorithm.evaluate
+        calculate = self.algorithm.calculate
         with patch.object(
             self.algorithm,
-            "evaluate",
+            "calculate",
             side_effect=lambda request: replace(
-                evaluate(request), deceleration_policy_version="different-policy"
+                calculate(request), deceleration_policy_version="different-policy"
             ),
         ):
-            self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+            self.assertEqual(self.decide(), Judgement.UNDETERMINED)
         self.assertIn("algorithm_failed", self.codes())
-        self.assertIsNone(present(self.store.snapshot().assessment).result)
+        self.assertIsNone(present(self.store.snapshot().decision).result)
         self.assertEqual(
             present(
-                present(self.store.snapshot().assessment).request
+                present(self.store.snapshot().decision).request
             ).deceleration_policy,
             self.deceleration_policy,
         )
 
     def test_external_calculation_can_use_the_supplied_deceleration(self) -> None:
-        evaluate = self.algorithm.evaluate
+        calculate = self.algorithm.calculate
 
         def kinematic(request: DilemmaZoneInput) -> DilemmaZoneResult:
             stopping_distance = (
@@ -320,30 +318,32 @@ class ApplicationTests(unittest.TestCase):
                 + request.parameters.distance_margin_m
             )
             return replace(
-                evaluate(request),
+                calculate(request),
                 can_stop=request.distance_m >= stopping_distance,
                 can_pass=True,
             )
 
-        with patch.object(self.algorithm, "evaluate", side_effect=kinematic):
-            self.assertEqual(self.evaluate(), Judgement.BOTH)
+        with patch.object(self.algorithm, "calculate", side_effect=kinematic):
+            self.assertEqual(self.decide(), Judgement.BOTH)
             lower = replace(
                 self.deceleration_policy,
                 version="lower-deceleration-v1",
                 deceleration_mps2=2.0,
             )
-            self.evaluator.deceleration_policy_reader = FixedDecelerationPolicyAdapter(
+            self.decider.deceleration_policy_reader = FixedDecelerationPolicyAdapter(
                 lower
             )
             self.assertEqual(
-                present(self.evaluator.evaluate().assessment).judgement, Judgement.PASS_ONLY
+                present(self.decider.decide().decision).judgement, Judgement.PASS_ONLY
             )
 
-    def test_collection_does_not_evaluate_or_decide_notifications(self) -> None:
+    def test_collection_does_not_calculate_conditions_or_decide_notifications(
+        self,
+    ) -> None:
         state = self.collector.collect()
         self.assertEqual(self.algorithm.calls, [])
-        self.assertIsNone(state.assessment)
-        self.assertEqual(state.assessment_version, 0)
+        self.assertIsNone(state.decision)
+        self.assertEqual(state.decision_version, 0)
         self.assertEqual(state.hardware.speed, self.sources.current.speed)
         self.assertEqual(state.perception.results, ())
         self.assertTrue(all(not model.calls for model in self.models.values()))
@@ -351,54 +351,54 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(state.observations, self.sources.current)
         self.assertEqual(self.algorithm.calls, [])
 
-    def test_failed_model_blocks_assessment_without_reusing_previous_outputs(
+    def test_failed_model_blocks_decision_without_reusing_previous_outputs(
         self,
     ) -> None:
-        self.evaluate()
+        self.decide()
 
         def fail(model_input: ModelInput) -> None:
             raise OSError("inference failed")
 
         self.models["model-1"].on_infer = fail
-        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertEqual(self.decide(), Judgement.UNDETERMINED)
         self.assertIn("model_failed", self.codes())
         self.assertIsNone(self.store.snapshot().perception.observations.signal)
         self.assertEqual(self.buffer.snapshot().frame_sequences, ())
         self.assertEqual(len(self.algorithm.calls), 1)
 
-    def test_raw_frame_arrival_keeps_assessment_but_new_model_results_invalidate_it(
+    def test_raw_frame_arrival_keeps_decision_but_new_model_results_invalidate_it(
         self,
     ) -> None:
-        self.evaluate()
-        assessed = self.store.snapshot()
-        self.assertIsNotNone(assessed.current_assessment(self.clock.now()))
+        self.decide()
+        decided = self.store.snapshot()
+        self.assertIsNotNone(decided.current_decision(self.clock.now()))
         buffered = self.collector.collect()
-        self.assertEqual(buffered.observation_version, assessed.observation_version)
-        self.assertIsNotNone(buffered.current_assessment(self.clock.now()))
+        self.assertEqual(buffered.observation_version, decided.observation_version)
+        self.assertIsNotNone(buffered.current_decision(self.clock.now()))
         inferred = self.inferencer.infer()
-        self.assertGreater(inferred.observation_version, assessed.observation_version)
-        self.assertIsNone(inferred.current_assessment(self.clock.now()))
+        self.assertGreater(inferred.observation_version, decided.observation_version)
+        self.assertIsNone(inferred.current_decision(self.clock.now()))
 
-    def test_runtime_delivers_and_outputs_the_collected_assessment(self) -> None:
+    def test_runtime_delivers_and_outputs_the_collected_decision(self) -> None:
         runtime = DrivingRuntime(
             collector=self.collector,
             inferencer=self.inferencer,
-            evaluator=self.evaluator,
+            decider=self.decider,
             notifier=self.notifier,
             output=self.output,
         )
         runtime.run_once()
 
         state = self.store.snapshot()
-        assessment = present(state.current_assessment(self.clock.now()))
-        self.assertEqual(assessment.judgement, Judgement.STOP_ONLY)
-        self.assertEqual(self.notifications.requests[-1].assessment, assessment)
-        self.assertEqual(self.display.requests[-1].current_assessment, assessment)
+        decision = present(state.current_decision(self.clock.now()))
+        self.assertEqual(decision.judgement, Judgement.STOP_ONLY)
+        self.assertEqual(self.notifications.requests[-1].decision, decision)
+        self.assertEqual(self.display.requests[-1].current_decision, decision)
         self.assertTrue(present(state.notification_delivery).success)
         self.assertTrue(present(state.output_delivery).success)
         self.assertEqual(
             [record.operation for record in self.evidence.records],
-            ["collect", "infer", "evaluate", "notify", "output"],
+            ["collect", "infer", "decide", "notify", "output"],
         )
 
     def test_all_four_conditions_pass_through_external_port_and_internal_policy(
@@ -414,15 +414,15 @@ class ApplicationTests(unittest.TestCase):
         ):
             with self.subTest(stop=stop, go=go):
                 self.algorithm.can_stop, self.algorithm.can_pass = stop, go
-                state = self.evaluator.evaluate()
-                assessment = present(state.assessment)
-                self.assertEqual(assessment.judgement, expected)
-                self.assertEqual(assessment.notification, intent)
+                state = self.decider.decide()
+                decision = present(state.decision)
+                self.assertEqual(decision.judgement, expected)
+                self.assertEqual(decision.notification, intent)
                 self.assertTrue(present(self.notifier.deliver()).success)
                 self.assertEqual(self.notifications.requests[-1].intent, intent)
                 self.output.output()
                 self.assertEqual(
-                    present(self.display.requests[-1].current_assessment).judgement,
+                    present(self.display.requests[-1].current_decision).judgement,
                     expected,
                 )
                 request = self.algorithm.calls[-1]
@@ -444,7 +444,7 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(after.observations.motion, before.observations.motion)
 
     def test_explicit_missing_speed_is_not_zero_or_previous_speed(self) -> None:
-        self.evaluate()
+        self.decide()
         self.sources.current = replace(
             self.sources.current,
             speed=replace(
@@ -453,7 +453,7 @@ class ApplicationTests(unittest.TestCase):
                 issues=(Issue(code="not_estimated", detail="speed unavailable"),),
             ),
         )
-        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertEqual(self.decide(), Judgement.UNDETERMINED)
         self.assertIsNone(present(self.store.snapshot().observations.speed).value)
         self.assertIn("not_estimated", self.codes())
         self.assertEqual(len(self.algorithm.calls), 1)
@@ -463,7 +463,7 @@ class ApplicationTests(unittest.TestCase):
             self.sources.current,
             speed=replace(present(self.sources.current.speed), value=0.0),
         )
-        self.assertEqual(self.evaluate(), Judgement.STOP_ONLY)
+        self.assertEqual(self.decide(), Judgement.STOP_ONLY)
         self.assertEqual(self.algorithm.calls[-1].speed_mps, 0.0)
 
     def test_collection_failure_clears_failed_input_and_records_reason(self) -> None:
@@ -471,9 +471,9 @@ class ApplicationTests(unittest.TestCase):
             def read_speed(self) -> Observation[float] | None:
                 raise OSError("test sensor unavailable")
 
-        self.evaluate()
+        self.decide()
         self.collector.vehicle_speed_reader = FailingSpeed()
-        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertEqual(self.decide(), Judgement.UNDETERMINED)
         state = self.store.snapshot()
         self.assertIsNone(state.observations.speed)
         self.assertIn("collection_failed", {i.code for i in state.hardware.issues})
@@ -486,7 +486,7 @@ class ApplicationTests(unittest.TestCase):
                 self.sources.current = replace(
                     original, speed=replace(speed, value=value)
                 )
-                self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+                self.assertEqual(self.decide(), Judgement.UNDETERMINED)
                 self.assertIn("invalid_value", self.codes())
         self.assertEqual(self.algorithm.calls, [])
 
@@ -504,7 +504,7 @@ class ApplicationTests(unittest.TestCase):
         self.sources.current = replace(
             self.sources.current, motion=replace(motion, acceleration=acceleration)
         )
-        self.assertEqual(self.evaluate(), Judgement.STOP_ONLY)
+        self.assertEqual(self.decide(), Judgement.STOP_ONLY)
         self.assertIsNone(self.algorithm.calls[-1].acceleration_mps2)
 
     def test_vehicle_acceleration_does_not_require_stop_line_target(self) -> None:
@@ -516,7 +516,7 @@ class ApplicationTests(unittest.TestCase):
         self.sources.current = replace(
             self.sources.current, motion=replace(motion, acceleration=acceleration)
         )
-        self.assertEqual(self.evaluate(), Judgement.STOP_ONLY)
+        self.assertEqual(self.decide(), Judgement.STOP_ONLY)
         self.assertEqual(self.algorithm.calls[-1].acceleration_mps2, 0.0)
 
     def test_wrong_vehicle_signal_is_excluded(self) -> None:
@@ -528,7 +528,7 @@ class ApplicationTests(unittest.TestCase):
         self.sources.current = replace(
             self.sources.current, signal=replace(observation, value=signal)
         )
-        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertEqual(self.decide(), Judgement.UNDETERMINED)
         self.assertIn("target_mismatch", self.codes())
         self.assertEqual(self.algorithm.calls, [])
 
@@ -542,7 +542,7 @@ class ApplicationTests(unittest.TestCase):
                 value=replace(present(direction.value), movement=Movement.UNKNOWN),
             ),
         )
-        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertEqual(self.decide(), Judgement.UNDETERMINED)
         self.assertIn("unknown_context", self.codes())
         self.assertEqual(self.algorithm.calls, [])
 
@@ -552,7 +552,7 @@ class ApplicationTests(unittest.TestCase):
             self.sources.current,
             motion=replace(self.sources.current.motion, distance=None),
         )
-        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertEqual(self.decide(), Judgement.UNDETERMINED)
         self.assertIn("missing_input", self.codes())
         self.notifier.deliver()
         self.assertEqual(
@@ -565,11 +565,11 @@ class ApplicationTests(unittest.TestCase):
         self.collect()
         self.clock.advance(self.validation.max_age_ns)
         self.assertEqual(
-            present(self.evaluator.evaluate().assessment).judgement, Judgement.STOP_ONLY
+            present(self.decider.decide().decision).judgement, Judgement.STOP_ONLY
         )
         self.clock.advance(1)
         self.assertEqual(
-            present(self.evaluator.evaluate().assessment).judgement,
+            present(self.decider.decide().decision).judgement,
             Judgement.UNDETERMINED,
         )
         self.assertIn("expired_input", self.codes())
@@ -583,7 +583,7 @@ class ApplicationTests(unittest.TestCase):
             self.sources.current,
             speed=replace(speed, meta=replace(speed.meta, aligned_at=at, source_at=at)),
         )
-        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertEqual(self.decide(), Judgement.UNDETERMINED)
         self.assertIn("time_skew", self.codes())
         self.assertEqual(self.algorithm.calls, [])
 
@@ -595,7 +595,7 @@ class ApplicationTests(unittest.TestCase):
         self.sources.current = synthetic_observations(self.clock.now())
         self.camera.captured_at = lambda: old
         self.imu.captured_at = lambda: old
-        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertEqual(self.decide(), Judgement.UNDETERMINED)
         self.assertIn("expired_input", self.codes())
         self.assertEqual(self.algorithm.calls, [])
 
@@ -605,7 +605,7 @@ class ApplicationTests(unittest.TestCase):
         )
         self.camera.captured_at = lambda: old
         self.imu.captured_at = lambda: old
-        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertEqual(self.decide(), Judgement.UNDETERMINED)
         self.assertIn("time_skew", self.codes())
         self.assertEqual(self.algorithm.calls, [])
 
@@ -621,7 +621,7 @@ class ApplicationTests(unittest.TestCase):
                     original,
                     speed=replace(speed, meta=replace(speed.meta, aligned_at=at)),
                 )
-                self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+                self.assertEqual(self.decide(), Judgement.UNDETERMINED)
                 self.assertIn(code, self.codes())
 
     def test_out_of_order_sample_does_not_rewind_observations(self) -> None:
@@ -647,7 +647,7 @@ class ApplicationTests(unittest.TestCase):
             self.sources.current,
             speed=replace(speed, meta=replace(speed.meta, session_id="other-session")),
         )
-        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertEqual(self.decide(), Judgement.UNDETERMINED)
         self.assertIsNone(self.store.snapshot().observations.speed)
 
     def test_repeated_observations_do_not_repeat_successful_warning(self) -> None:
@@ -660,24 +660,24 @@ class ApplicationTests(unittest.TestCase):
             def read_samples(self) -> tuple[ImuSample, ...]:
                 return ()
 
-        self.evaluate()
+        self.decide()
         self.notifier.deliver()
         before = self.store.snapshot()
         self.collector.camera_reader = NoNewInputs()
         self.collector.imu_reader = NoNewInputs()
-        self.evaluate()
+        self.decide()
         self.assertIsNone(self.notifier.deliver())
         self.assertEqual(
             self.store.snapshot().observation_version, before.observation_version
         )
         self.assertGreater(
-            self.store.snapshot().assessment_version, before.assessment_version
+            self.store.snapshot().decision_version, before.decision_version
         )
         self.assertEqual(len(self.notifications.delivered), 1)
 
     def test_repeated_warning_uses_injected_interval(self) -> None:
         self.notifier.policy = DeliveryPolicy(repeat_interval_ns=100_000_000)
-        self.evaluate()
+        self.decide()
         self.notifier.deliver()
         self.clock.advance(99_999_999)
         self.assertIsNone(self.notifier.deliver())
@@ -686,10 +686,10 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(len(self.notifications.delivered), 2)
 
     def test_warning_state_changes_are_delivered(self) -> None:
-        self.evaluate()
+        self.decide()
         self.notifier.deliver()
         self.algorithm.can_stop, self.algorithm.can_pass = False, True
-        self.evaluator.evaluate()
+        self.decider.decide()
         self.notifier.deliver()
         self.assertEqual(
             [r.intent for r in self.notifications.requests],
@@ -702,25 +702,25 @@ class ApplicationTests(unittest.TestCase):
         self.sources.current = replace(
             original, motion=replace(original.motion, distance=None)
         )
-        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertEqual(self.decide(), Judgement.UNDETERMINED)
         self.clock.advance(self.validation.recovery_window_ns)
         self.sources.current = original
-        self.assertEqual(self.evaluate(), Judgement.STOP_ONLY)
+        self.assertEqual(self.decide(), Judgement.STOP_ONLY)
 
     def test_recovery_beyond_injected_window_stays_undetermined(self) -> None:
         original = self.sources.current
         self.sources.current = replace(
             original, motion=replace(original.motion, distance=None)
         )
-        self.evaluate()
+        self.decide()
         self.clock.advance(self.validation.recovery_window_ns + 1)
         self.sources.current = original
-        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertEqual(self.decide(), Judgement.UNDETERMINED)
         self.assertIn("recovery_window_exceeded", self.codes())
 
-    def test_new_approach_invalidates_previous_assessment(self) -> None:
+    def test_new_approach_invalidates_previous_decision(self) -> None:
         """DZ-AT-11."""
-        self.evaluate()
+        self.decide()
         self.notifier.deliver()
         direction = present(self.sources.current.direction)
         self.sources.current = replace(
@@ -732,19 +732,19 @@ class ApplicationTests(unittest.TestCase):
         )
         self.collect()
         self.output.output()
-        self.assertIsNone(self.display.requests[-1].current_assessment)
+        self.assertIsNone(self.display.requests[-1].current_decision)
         self.notifier.deliver()
         self.assertEqual(
             self.notifications.requests[-1].intent, NotificationIntent.UNDETERMINED
         )
         self.assertEqual(
-            present(self.evaluator.evaluate().assessment).judgement,
+            present(self.decider.decide().decision).judgement,
             Judgement.UNDETERMINED,
         )
         self.assertIn("target_mismatch", self.codes())
 
     def test_red_transition_clears_previous_warning(self) -> None:
-        self.evaluate()
+        self.decide()
         self.notifier.deliver()
         signal = present(self.sources.current.signal)
         self.sources.current = replace(
@@ -753,14 +753,60 @@ class ApplicationTests(unittest.TestCase):
                 signal, value=replace(present(signal.value), color=SignalColor.RED)
             ),
         )
-        self.assertEqual(self.evaluate(), Judgement.OUT_OF_SCOPE)
+        self.assertEqual(self.decide(), Judgement.OUT_OF_SCOPE)
         self.notifier.deliver()
         self.assertEqual(
             self.notifications.requests[-1].intent, NotificationIntent.CLEAR
         )
 
+    def test_yellow_end_caps_the_decision_validity(self) -> None:
+        timing = present(self.sources.current.timing)
+        self.sources.current = replace(
+            self.sources.current,
+            timing=replace(
+                timing, value=replace(present(timing.value), yellow_duration_s=2.0)
+            ),
+        )
+        self.assertEqual(self.decide(), Judgement.STOP_ONLY)
+        state = self.store.snapshot()
+        decision = present(state.decision)
+        yellow_ends_at_ns = self.clock.now().ns + 1_000_000_000
+        self.assertEqual(decision.valid_until.ns, yellow_ends_at_ns - 1)
+        self.assertIsNotNone(
+            state.current_decision(replace(self.clock.now(), ns=yellow_ends_at_ns - 1))
+        )
+        self.assertIsNone(
+            state.current_decision(replace(self.clock.now(), ns=yellow_ends_at_ns))
+        )
+
+    def test_yellow_end_boundary_prevents_condition_calculation(self) -> None:
+        timing = present(self.sources.current.timing)
+        self.sources.current = replace(
+            self.sources.current,
+            timing=replace(
+                timing, value=replace(present(timing.value), yellow_duration_s=1.0)
+            ),
+        )
+        self.assertEqual(self.decide(), Judgement.OUT_OF_SCOPE)
+        self.assertEqual(self.algorithm.calls, [])
+        self.assertIsNone(present(self.store.snapshot().decision).request)
+
+    def test_unrepresentable_yellow_duration_prevents_condition_calculation(
+        self,
+    ) -> None:
+        timing = present(self.sources.current.timing)
+        self.sources.current = replace(
+            self.sources.current,
+            timing=replace(
+                timing, value=replace(present(timing.value), yellow_duration_s=1e308)
+            ),
+        )
+        self.assertEqual(self.decide(), Judgement.UNDETERMINED)
+        self.assertIn("invalid_timing", self.codes())
+        self.assertEqual(self.algorithm.calls, [])
+
     def test_new_complete_approach_can_warn_again(self) -> None:
-        self.evaluate()
+        self.decide()
         self.notifier.deliver()
         original = self.sources.current
         direction = present(original.direction)
@@ -802,7 +848,7 @@ class ApplicationTests(unittest.TestCase):
                 ),
             ),
         )
-        self.assertEqual(self.evaluate(), Judgement.STOP_ONLY)
+        self.assertEqual(self.decide(), Judgement.STOP_ONLY)
         self.assertTrue(present(self.notifier.deliver()).success)
         self.assertEqual(len(self.notifications.delivered), 2)
         self.assertEqual(self.notifications.requests[-1].context, context)
@@ -815,14 +861,14 @@ class ApplicationTests(unittest.TestCase):
                 signal, value=replace(present(signal.value), yellow_started_at=None)
             ),
         )
-        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertEqual(self.decide(), Judgement.UNDETERMINED)
         self.assertIn("unconfirmed_yellow_start", self.codes())
 
     def test_input_stream_stop_is_detected_without_collection(self) -> None:
-        self.evaluate()
+        self.decide()
         self.clock.advance(self.validation.max_age_ns + 1)
         self.assertEqual(
-            present(self.evaluator.evaluate().assessment).judgement,
+            present(self.decider.decide().decision).judgement,
             Judgement.UNDETERMINED,
         )
         self.assertIn("expired_input", self.codes())
@@ -835,25 +881,25 @@ class ApplicationTests(unittest.TestCase):
         def fail(request: DilemmaZoneInput) -> None:
             raise OSError("test algorithm failed")
 
-        self.algorithm.on_evaluate = fail
-        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.algorithm.on_calculate = fail
+        self.assertEqual(self.decide(), Judgement.UNDETERMINED)
         self.assertIn("algorithm_failed", self.codes())
 
     def test_algorithm_unknown_result_keeps_its_reason(self) -> None:
         self.algorithm.can_stop, self.algorithm.can_pass = None, None
-        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.assertEqual(self.decide(), Judgement.UNDETERMINED)
         self.assertIn("injected_unknown", self.codes())
 
     def test_algorithm_result_must_match_requested_version(self) -> None:
-        class WrongVersion(InjectedDecisionAlgorithm):
-            def evaluate(self, request: DilemmaZoneInput) -> DilemmaZoneResult:
+        class WrongVersion(InjectedConditionCalculator):
+            def calculate(self, request: DilemmaZoneInput) -> DilemmaZoneResult:
                 return replace(
-                    super().evaluate(request),
+                    super().calculate(request),
                     observation_version=request.observation_version + 1,
                 )
 
-        self.evaluator.algorithm = WrongVersion(True, False)
-        self.assertEqual(self.evaluate(), Judgement.UNDETERMINED)
+        self.decider.algorithm = WrongVersion(True, False)
+        self.assertEqual(self.decide(), Judgement.UNDETERMINED)
         self.assertIn("algorithm_failed", self.codes())
 
     def test_collection_during_algorithm_does_not_publish_old_result_as_current(
@@ -868,29 +914,29 @@ class ApplicationTests(unittest.TestCase):
             )
             self.collect()
 
-        self.algorithm.on_evaluate = collect_new
-        state = self.evaluator.evaluate()
-        self.assertIsNone(state.assessment)
+        self.algorithm.on_calculate = collect_new
+        state = self.decider.decide()
+        self.assertIsNone(state.decision)
         record = self.evidence.records[-1]
-        self.assertIn("superseded_evaluation", {i.code for i in record.issues})
+        self.assertIn("superseded_decision", {i.code for i in record.issues})
         self.assertLess(
-            present(record.assessment).observation_version, state.observation_version
+            present(record.decision).observation_version, state.observation_version
         )
 
     def test_notification_failure_retries_with_same_idempotency_key(self) -> None:
-        self.evaluate()
-        assessment = self.store.snapshot().assessment
+        self.decide()
+        decision = self.store.snapshot().decision
         self.notifications.failures_remaining = 1
         first = present(self.notifier.deliver())
         self.assertFalse(first.success)
         second = present(self.notifier.deliver())
         self.assertTrue(second.success)
         self.assertEqual(first.delivery_key, second.delivery_key)
-        self.assertEqual(self.store.snapshot().assessment, assessment)
+        self.assertEqual(self.store.snapshot().decision, decision)
         self.assertIsNone(self.notifier.deliver())
 
     def test_concurrent_notification_calls_only_deliver_once(self) -> None:
-        self.evaluate()
+        self.decide()
         with ThreadPoolExecutor(max_workers=4) as pool:
             results = list(pool.map(lambda _: self.notifier.deliver(), range(8)))
         self.assertEqual(sum(r is not None for r in results), 1)
@@ -899,23 +945,23 @@ class ApplicationTests(unittest.TestCase):
     def test_output_failure_is_separate_from_judgement_and_visible_next_time(
         self,
     ) -> None:
-        self.evaluate()
-        before = self.store.snapshot().assessment
+        self.decide()
+        before = self.store.snapshot().decision
         self.display.fail = True
         self.assertFalse(self.output.output().success)
-        self.assertEqual(self.store.snapshot().assessment, before)
+        self.assertEqual(self.store.snapshot().decision, before)
         self.display.fail = False
         self.assertTrue(self.output.output().success)
         self.assertFalse(
             present(self.display.requests[-1].snapshot.output_delivery).success
         )
-        self.assertEqual(present(self.display.requests[-1].current_assessment), before)
+        self.assertEqual(present(self.display.requests[-1].current_decision), before)
 
     def test_recording_failure_is_observable_and_does_not_prevent_notification(
         self,
     ) -> None:
         self.evidence.fail = True
-        self.evaluate()
+        self.decide()
         self.assertEqual(
             present(self.store.snapshot().recording_issue).code, "recording_failed"
         )
@@ -928,9 +974,9 @@ class ApplicationTests(unittest.TestCase):
         snapshot = self.collect()
         with self.assertRaises(FrozenInstanceError):
             snapshot.__setattr__("observation_version", 100)
-        self.evaluator.evaluate()
-        self.assertIsNone(snapshot.assessment)
-        self.assertIsNotNone(self.store.snapshot().assessment)
+        self.decider.decide()
+        self.assertIsNone(snapshot.decision)
+        self.assertIsNotNone(self.store.snapshot().decision)
 
 
 if __name__ == "__main__":

@@ -8,11 +8,11 @@ from dilemma_zone.application.contracts import OutputRequest
 class ConsoleOutput:
     def output(self, request: OutputRequest) -> None:
         state = request.snapshot
-        assessment = request.current_assessment
-        result = assessment.result if assessment is not None else None
+        decision = request.current_decision
+        result = decision.result if decision is not None else None
         policy = (
-            assessment.request.deceleration_policy
-            if assessment is not None and assessment.request is not None
+            decision.request.deceleration_policy
+            if decision is not None and decision.request is not None
             else None
         )
         speed = state.hardware.speed
@@ -34,11 +34,9 @@ class ConsoleOutput:
                     }
                     if policy is not None
                     else None,
-                    "judgement": assessment.judgement
-                    if assessment is not None
-                    else None,
-                    "notification": assessment.notification
-                    if assessment is not None
+                    "judgement": decision.judgement if decision is not None else None,
+                    "notification": decision.notification
+                    if decision is not None
                     else None,
                     "delivered": receipt.success if receipt is not None else False,
                 }

@@ -20,17 +20,17 @@ class InferModelsPort(Protocol):
     def infer(self) -> DrivingState: ...
 
 
-class EvaluateDrivingStatePort(Protocol):
+class DecideDilemmaZonePort(Protocol):
     """UC-02: 수집된 관측을 판정하고 판정·근거·요구 알림 상태를 갱신한다.
 
-    수집 완료 후 또는 판정 주기에 런타임이 호출하며 EvaluateDrivingStateService가
+    수집 완료 후 또는 판정 주기에 런타임이 호출하며 DilemmaZoneDecisionService가
     구현한다. 외부 판정 포트로 정지·통과 조건을 구한 뒤 내부 도메인 알림 정책을
     적용한다. 새 관측이 없어도 시간 경과에 따른 만료·잔여시간을 재평가할 수 있다.
     반환값은 최신 주행상태이며, 호출 도중 새 관측이 들어오면 이전 버전의 판정은
     현재 상태에 반영하지 않는다. 알림의 실제 전달은 UC-03이 담당한다.
     """
 
-    def evaluate(self) -> DrivingState: ...
+    def decide(self) -> DrivingState: ...
 
 
 class DeliverNotificationPort(Protocol):

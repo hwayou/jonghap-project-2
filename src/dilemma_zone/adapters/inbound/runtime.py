@@ -3,8 +3,8 @@
 from dilemma_zone.application.contracts import DrivingState
 from dilemma_zone.application.ports.inbound import (
     CollectHardwarePort,
+    DecideDilemmaZonePort,
     DeliverNotificationPort,
-    EvaluateDrivingStatePort,
     InferModelsPort,
     OutputDrivingStatePort,
 )
@@ -20,7 +20,7 @@ class DrivingRuntime:
         [실행 진입점]
         collector:  하드웨어 수집 유스케이스
         inferencer: 모델 추론 유스케이스
-        evaluator:  주행상태 판정 유스케이스
+        decider:    주행상태 판정 유스케이스
         notifier:   알림 전달 유스케이스
         output:     주행상태 출력 유스케이스
     """
@@ -30,13 +30,13 @@ class DrivingRuntime:
         *,
         collector: CollectHardwarePort,
         inferencer: InferModelsPort,
-        evaluator: EvaluateDrivingStatePort,
+        decider: DecideDilemmaZonePort,
         notifier: DeliverNotificationPort,
         output: OutputDrivingStatePort,
     ) -> None:
         self.collector = collector
         self.inferencer = inferencer
-        self.evaluator = evaluator
+        self.decider = decider
         self.notifier = notifier
         self.output = output
 
@@ -51,6 +51,6 @@ class DrivingRuntime:
         """Deterministic demo cycle; actual scheduling uses the separate entry points."""
         self.collect_hardware()
         self.infer_models()
-        self.evaluator.evaluate()
+        self.decider.decide()
         self.notifier.deliver()
         self.output.output()

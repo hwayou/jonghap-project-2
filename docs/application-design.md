@@ -72,20 +72,22 @@ flowchart LR
         Collect -->|원본 입력 보관| Buffer
         Infer -->|입력 선택·사용 종료 반영| Buffer
         Buffer -.->|선택한 공유 입력| Infer
-        State["DrivingState<br/>hardware: 속도 등 하드웨어 관측<br/>perception: 두 모델의 관측<br/>assessment: 판정·알림 상태"]
-        Evaluate["UC-02 판정·상태 갱신<br/>인바운드 포트"]
+        State["DrivingState<br/>hardware: 속도 등 하드웨어 관측<br/>perception: 두 모델의 관측<br/>decision: 판정·알림 상태"]
+        Decide["UC-02 판정·상태 갱신<br/>인바운드 포트"]
         Notify["UC-03 알림 전달<br/>인바운드 포트"]
         Render["UC-04 상태 출력<br/>인바운드 포트"]
         NotificationPolicy["도메인 알림 정책"]
-        EvaluationPort["딜레마존 판정<br/>아웃바운드 포트"]
+        ConditionsPort["딜레마존 판정<br/>아웃바운드 포트"]
+        DecelerationPort["감속도 정책 조회<br/>아웃바운드 포트"]
         AlertPort["알림 아웃바운드 포트"]
         DisplayPort["출력 아웃바운드 포트"]
         Collect -->|hardware 영역 갱신| State
         Infer -->|perception 영역 갱신| State
-        State -.->|하드웨어·모델 관측 스냅샷| Evaluate
-        Evaluate -->|판정·알림 상태 갱신| State
-        Evaluate -->|판정 요청| EvaluationPort
-        Evaluate -->|경고 정책 적용| NotificationPolicy
+        State -.->|하드웨어·모델 관측 스냅샷| Decide
+        Decide -->|판정·알림 상태 갱신| State
+        Decide -->|판정 요청| ConditionsPort
+        Decide -->|정책 조회| DecelerationPort
+        Decide -->|경고 정책 적용| NotificationPolicy
         Notify -->|확인| State
         Notify -->|호출| AlertPort
         Render -->|확인| State
@@ -93,7 +95,7 @@ flowchart LR
     end
     Runtime --> Collect
     Runtime --> Infer
-    Runtime --> Evaluate
+    Runtime --> Decide
     Runtime --> Notify
     Runtime --> Render
     InputPort --> InputAdapter["카메라·IMU 입력 어댑터"]
@@ -104,8 +106,10 @@ flowchart LR
     Model2Port --> Model2["모델 2 어댑터"]
     Model1 -.->|결과 DTO 반환| Infer
     Model2 -.->|결과 DTO 반환| Infer
-    EvaluationPort --> Algorithm["딜레마존 판정 알고리즘 어댑터"]
-    Algorithm -.->|판정 결과 반환| Evaluate
+    ConditionsPort --> Algorithm["딜레마존 판정 알고리즘 어댑터"]
+    DecelerationPort --> FixedDeceleration["고정 감속도 정책 어댑터"]
+    FixedDeceleration -.->|감속도·출처·적용 조건·버전| Decide
+    Algorithm -.->|판정 결과 반환| Decide
     AlertPort --> AlertAdapter["소리 등 알림 어댑터"]
     DisplayPort --> DisplayAdapter["화면 등 출력 어댑터"]
 ```
@@ -208,8 +212,8 @@ UC-02는 두 관측 영역을 함께 읽되, 같은 State에 있다는 이유로
 1. 주행상태의 관측 스냅샷과 관측 버전을 읽고 시각 포트로 공통 판정 시각을 구한다.
 2. 현재 접근·방향에 적용되는 신호·정지선과 필수 값의 시각 대응·유효성을 확인한다. 다른 차량·방향의 신호는 근거에서 제외하고, 방향과 대상의 대응을 확인할 수 없으면 판단불가 사유를 남긴다.
 3. 황색 지속시간·시작 시각으로 잔여시간을 구하고, 관측·판정 시각·주입받은 설정을 판정 입력 계약으로 변환한다. 보정 방법이 확인되지 않은 오래된 값을 임의로 외삽하지 않는다.
-4. 판정 구간과 입력 조건이 유효하면 딜레마존 판정 아웃바운드 포트를 호출한다. 판정 어댑터가 알고리즘을 실행해 앱 계약에 맞는 결과를 반환한다.
-5. 결과의 대상·관측 버전·형식이 요청과 대응하는지 확인한다.
+4. 판정 구간과 입력 조건이 유효하면 감속도 정책 아웃바운드 포트를 한 번 조회한다. 감속도·출처·적용 조건·정책 버전을 판정 입력에 포함해 딜레마존 판정 아웃바운드 포트를 호출한다. 판정 어댑터가 알고리즘을 실행해 앱 계약에 맞는 결과를 반환한다.
+5. 결과의 대상·관측 버전·설정 버전·감속도 정책 버전·형식이 요청과 대응하는지 확인한다.
 6. 판정 결과로 도메인 알림 정책을 호출해 요구 알림 상태를 구한다. 판정 결과·근거·알고리즘 및 설정 버전과 요구 알림 상태를 주행상태에 반영한다.
 7. 판정 버전과 참조한 관측 버전·평가 시각을 기록하고 게시한다. 근거 기록 포트로 평가 근거를 남기고, 호출 측에 알림 관련 상태의 변경 여부를 반환한다.
 
@@ -283,6 +287,7 @@ UC-02는 두 관측 영역을 함께 읽되, 같은 State에 있다는 이유로
 | 모델 1 추론 | UC-01B | 버퍼에서 선택한 영상·IMU 입력 DTO를 전달하고 모델 1의 결과 DTO 수신 |
 | 모델 2 추론 | UC-01B | 같은 입력을 전달하고 모델 2의 결과 DTO 수신 |
 | 딜레마존 판정 | UC-02 | 주행 관측·판정 시각·설정을 전달하고 정지·통과 조건과 판정 근거 수신 |
+| 감속도 정책 조회 | UC-02 | `ReadDecelerationPolicyPort`로 계산에 적용할 양수 감속도·출처·적용 조건·정책 버전 수신 |
 | 시각 조회 | UC-01A·01B·02·03·04 | 수집·추론·판정·만료 확인·처리 기록의 기준 시각 제공. 시험에서는 제어 가능한 시각 사용 |
 | 알림 | UC-03 | 주행상태의 알림 상태에 따라 경고 시작·갱신·해제 요청 |
 | 출력 | UC-04 | 현재 주행상태를 화면 등으로 출력 요청 |
@@ -294,16 +299,17 @@ UC-02는 두 관측 영역을 함께 읽되, 같은 State에 있다는 이유로
 - **속도 경계:** 속도 포트는 취득 방법과 독립적으로 정의한다. GPS·IMU 적분·영상 추정 중 무엇을 연결하든 속력·단위·시각·출처를 반환하는 계약을 사용한다. 제공자 교체·선택 정책은 별도 검토한다.
 - **정보 충족 여부:** 속도는 하드웨어 관측으로 취득한다. 방향·신호·거리·황색시간은 모델 결과나 추가 정보원과의 대응을 후속 검토한다.
 - **알고리즘 경계:** 판정기가 주행상태의 필요한 관측을 판정 입력 계약으로 변환한다. 판정 어댑터는 알고리즘 고유 형식과 앱 계약 사이를 변환한다. 앱 코어는 앱이 정의한 포트·값·계약에 의존한다.
+- **감속도 정책 경계:** 현재 가속도 관측과 제동 계산의 감속도 가정은 구분한다. 초기 `FixedDecelerationPolicyAdapter`는 설정한 불변 `DecelerationPolicy`를 반환한다. 기본값은 FHWA Traffic Signal Timing Manual(2008), 5.3.2절의 10 ft/s²를 환산한 3.048 m/s²이며, 적용 조건을 센서로 확인한 결과나 실차 제동 능력 보장값은 아니다. 값·출처·적용 조건을 바꾸면 정책 버전도 바꾼다. 조회 실패·잘못된 응답은 `deceleration_policy_failed`와 판단불가로 처리하고 계산을 호출하지 않는다. 성공 시 정책 전체를 `DilemmaZoneInput.deceleration_policy`에 보관해 근거를 남긴다. 향후 조건별 제공자는 맥락에 적용할 수 없을 때 예외를 반환해야 한다.
 
 ### 딜레마존 판정 계약
 
-`EvaluateDilemmaZonePort.evaluate(DilemmaZoneInput)`이 `DilemmaZoneResult`를 반환하는 안이다. 앱이 포트를 소유하고 판정 어댑터가 구현한다. 실제 알고리즘과 무관하게 앱이 요구하는 결과의 의미를 계약으로 정한다.
+`CalculateDilemmaZoneConditionsPort.calculate(DilemmaZoneInput)`이 `DilemmaZoneResult`를 반환하는 안이다. 앱이 포트를 소유하고 판정 어댑터가 구현한다. 실제 알고리즘과 무관하게 앱이 요구하는 결과의 의미를 계약으로 정한다.
 
 | 계약 항목 | 내용 |
 | --- | --- |
 | 입력 | 세션·접근·대상·관측 버전, 판정 시각에 대응하는 주행 관측·신호 시간, 적용 설정과 버전 |
 | 판정 결과 | 요청과 대응하는 식별자·관측 버전, 정지·통과 조건의 충족 여부 또는 판단불가 사유, 판정 근거 |
-| 실행 근거 | 사용한 알고리즘·설정 버전, 제공 가능한 품질·불확실 사유 |
+| 실행 근거 | 사용한 알고리즘·설정·감속도 정책 버전, 감속도 정책의 값·출처·적용 조건, 제공 가능한 품질·불확실 사유 |
 | 실패 | 알고리즘 실행 실패·미지원 입력·결과 변환 실패를 구분할 수 있는 정보 |
 
 - **입력 범위:** 주행상태의 해당 관측 스냅샷에서 판정에 필요한 값만 전달한다. 알고리즘이 공유 주행상태를 직접 수정하지 않도록 한다.

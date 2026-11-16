@@ -4,8 +4,8 @@ from dataclasses import replace
 from threading import RLock
 
 from .contracts import (
-    Assessment,
     DeliveryReceipt,
+    DilemmaZoneDecision,
     DrivingState,
     EvidenceRecord,
     HardwareState,
@@ -33,7 +33,7 @@ class DrivingStateStore:
         [동시 접근 제어]
         _lock:             상태 조회·갱신 잠금
         inference_lock:    추론 작업 간 중복 실행 방지 잠금
-        evaluation_lock:   판정 작업 간 중복 실행 방지 잠금
+        decision_lock:     판정 작업 간 중복 실행 방지 잠금
         notification_lock: 알림 작업 간 중복 실행 방지 잠금
         output_lock:       출력 작업 간 중복 실행 방지 잠금
     """
@@ -44,7 +44,7 @@ class DrivingStateStore:
         self._state = DrivingState(session_id=session_id)
         self._lock = RLock()
         self.inference_lock = RLock()
-        self.evaluation_lock = RLock()
+        self.decision_lock = RLock()
         self.notification_lock = RLock()
         self.output_lock = RLock()
 
@@ -120,23 +120,23 @@ class DrivingStateStore:
             )
             return True
 
-    def publish_assessment(self, assessment: Assessment) -> bool:
+    def publish_decision(self, decision: DilemmaZoneDecision) -> bool:
         with self._lock:
             s = self._state
-            if assessment.observation_version != s.observation_version:
+            if decision.observation_version != s.observation_version:
                 return False
-            old = s.assessment
+            old = s.decision
             if (
                 old is not None
-                and old.evaluated_at.clock_id == assessment.evaluated_at.clock_id
-                and old.evaluated_at.ns > assessment.evaluated_at.ns
+                and old.decided_at.clock_id == decision.decided_at.clock_id
+                and old.decided_at.ns > decision.decided_at.ns
             ):
                 return False
             self._state = replace(
                 s,
                 version=s.version + 1,
-                assessment_version=s.assessment_version + 1,
-                assessment=assessment,
+                decision_version=s.decision_version + 1,
+                decision=decision,
             )
             return True
 

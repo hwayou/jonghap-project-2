@@ -629,7 +629,7 @@ class InputPipelineTests(unittest.TestCase):
         self.assertIs(self.inferencer.infer(), before)
         self.assertEqual(self.evidence.records, [])
 
-    def test_raw_input_changes_do_not_invalidate_unchanged_assessment_inputs(
+    def test_raw_input_changes_do_not_invalidate_unchanged_decision_inputs(
         self,
     ) -> None:
         self.collector.collect()

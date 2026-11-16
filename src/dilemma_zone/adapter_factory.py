@@ -7,7 +7,7 @@ from functools import cache
 from .adapters.outbound.console import ConsoleOutput
 from .adapters.outbound.deceleration import FixedDecelerationPolicyAdapter
 from .adapters.simulation import (
-    InjectedDecisionAlgorithm,
+    InjectedConditionCalculator,
     InjectedModel,
     ManualClock,
     MemoryEvidence,
@@ -20,8 +20,8 @@ from .adapters.simulation import (
     synthetic_observations,
 )
 from .application.ports.outbound import (
+    CalculateDilemmaZoneConditionsPort,
     ClockPort,
-    EvaluateDilemmaZonePort,
     EvidencePort,
     ModelInferencePort,
     NotificationPort,
@@ -64,7 +64,7 @@ class AdapterBindings:
     imu: ReadImuSamplesPort
     speed: ReadSpeedObservationPort
     models: Mapping[str, ModelInferencePort]
-    algorithm: EvaluateDilemmaZonePort
+    algorithm: CalculateDilemmaZoneConditionsPort
     deceleration_policy: ReadDecelerationPolicyPort
     notification: NotificationPort
     output: OutputPort
@@ -140,13 +140,17 @@ def build_adapters(settings: Settings) -> AdapterBindings:
             "algorithm",
             selected.algorithm,
             {
-                "injected": lambda: InjectedDecisionAlgorithm(True, False),
+                "injected": lambda: InjectedConditionCalculator(True, False),
             },
         ),
         deceleration_policy=_select(
             "deceleration_policy",
             selected.deceleration_policy,
-            {"fixed": lambda: FixedDecelerationPolicyAdapter(settings.deceleration_policy)},
+            {
+                "fixed": lambda: FixedDecelerationPolicyAdapter(
+                    settings.deceleration_policy
+                )
+            },
         ),
         notification=_select(
             "notification",

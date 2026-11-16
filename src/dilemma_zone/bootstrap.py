@@ -7,8 +7,8 @@ from .adapters.inbound.runtime import DrivingRuntime
 from .application.inference_input_buffer import InferenceInputBuffer
 from .application.state import DrivingStateStore
 from .application.use_cases.collect_hardware import CollectHardwareService
+from .application.use_cases.decide_dilemma_zone import DilemmaZoneDecisionService
 from .application.use_cases.deliver_notification import DeliverNotificationService
-from .application.use_cases.evaluate_driving_state import EvaluateDrivingStateService
 from .application.use_cases.infer_models import InferModelsService
 from .application.use_cases.output_driving_state import OutputDrivingStateService
 from .domain.notification_policy import NotificationPolicy
@@ -69,7 +69,7 @@ def build_application(adapters: AdapterBindings, settings: Settings) -> Applicat
         models=adapters.models,
         evidence=adapters.evidence,
     )
-    evaluator = EvaluateDrivingStateService(
+    decider = DilemmaZoneDecisionService(
         store=store,
         clock=adapters.clock,
         algorithm=adapters.algorithm,
@@ -97,7 +97,7 @@ def build_application(adapters: AdapterBindings, settings: Settings) -> Applicat
     runtime = DrivingRuntime(
         collector=collector,
         inferencer=inferencer,
-        evaluator=evaluator,
+        decider=decider,
         notifier=notifier,
         output=output,
     )

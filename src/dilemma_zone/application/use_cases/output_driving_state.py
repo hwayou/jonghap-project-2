@@ -53,7 +53,7 @@ class OutputDrivingStateService(OutputDrivingStatePort):
             request = OutputRequest(
                 requested_at=now,
                 snapshot=state,
-                current_assessment=state.current_assessment(now),
+                current_decision=state.current_decision(now),
             )
             failure: tuple[Issue, ...] = ()
             try:
@@ -66,7 +66,7 @@ class OutputDrivingStateService(OutputDrivingStatePort):
                 delivery_key=uuid4().hex,
                 semantic_key=str(state.version),
                 state_version=state.version,
-                assessment_version=state.assessment_version,
+                decision_version=state.decision_version,
                 processed_at=self.clock.now(),
                 success=not failure,
                 issues=failure,

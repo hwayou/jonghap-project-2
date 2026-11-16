@@ -155,19 +155,19 @@ def injected_models(source: ReplayObservations) -> dict[str, InjectedModel]:
     }
 
 
-class InjectedDecisionAlgorithm:
+class InjectedConditionCalculator:
     """네 조건 조합의 흐름을 시험한다. 정지·통과 수식은 구현하지 않는다."""
 
     def __init__(self, can_stop: bool | None, can_pass: bool | None) -> None:
         self.can_stop = can_stop
         self.can_pass = can_pass
         self.calls: list[DilemmaZoneInput] = []
-        self.on_evaluate: Callable[[DilemmaZoneInput], None] | None = None
+        self.on_calculate: Callable[[DilemmaZoneInput], None] | None = None
 
-    def evaluate(self, request: DilemmaZoneInput) -> DilemmaZoneResult:
+    def calculate(self, request: DilemmaZoneInput) -> DilemmaZoneResult:
         self.calls.append(request)
-        if self.on_evaluate is not None:
-            self.on_evaluate(request)
+        if self.on_calculate is not None:
+            self.on_calculate(request)
         return DilemmaZoneResult(
             session_id=request.session_id,
             observation_version=request.observation_version,
