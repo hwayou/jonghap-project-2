@@ -1,6 +1,6 @@
 """수집·추론의 독립 진입점과 전체 흐름의 순차 데모를 제공하는 구동 어댑터."""
 
-from dilemma_zone.application.contracts import DrivingState
+from dilemma_zone.application.driving_state import DrivingState
 from dilemma_zone.application.ports.inbound import (
     CollectHardwarePort,
     DecideDilemmaZonePort,

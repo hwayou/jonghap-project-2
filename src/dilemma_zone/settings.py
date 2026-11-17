@@ -8,13 +8,10 @@ from importlib.resources import files
 from pathlib import Path
 from typing import cast
 
-from .application.contracts import (
-    DecelerationPolicy,
-    DeliveryPolicy,
-    DilemmaParameters,
-    TimePoint,
-    ValidationPolicy,
-)
+from dilemma_zone.application.ports.common.dto import TimePoint
+from dilemma_zone.application.ports.deceleration_policy.dto import DecelerationPolicy
+
+from .application.policies import DeliveryPolicy, DilemmaParameters, ValidationPolicy
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

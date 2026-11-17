@@ -3,33 +3,34 @@
 from collections.abc import Callable
 from dataclasses import replace
 
-from dilemma_zone.application.contracts import (
-    CameraFrame,
-    DepthImage,
-    DilemmaZoneInput,
-    DilemmaZoneResult,
+from dilemma_zone.application.ports.camera.dto import CameraFrame, DepthImage, RgbImage
+from dilemma_zone.application.ports.clock.port import ClockPort
+from dilemma_zone.application.ports.common.dto import (
     DrivingContext,
     DrivingObservations,
-    EvidenceRecord,
-    ImuSample,
     Issue,
-    ModelInput,
-    ModelResult,
     MotionObservations,
     Movement,
-    NotificationRequest,
     Observation,
     ObservationMeta,
-    OutputRequest,
-    PerceptionObservations,
-    RgbImage,
     SignalColor,
     SignalState,
     SignalTiming,
     TimePoint,
-    Vector3,
 )
-from dilemma_zone.application.ports.outbound import ClockPort
+from dilemma_zone.application.ports.dilemma_zone_conditions.dto import (
+    DilemmaZoneInput,
+    DilemmaZoneResult,
+)
+from dilemma_zone.application.ports.evidence.dto import EvidenceRecord
+from dilemma_zone.application.ports.imu.dto import ImuSample, Vector3
+from dilemma_zone.application.ports.model_inference.dto import (
+    ModelInput,
+    ModelResult,
+    PerceptionObservations,
+)
+from dilemma_zone.application.ports.notification.dto import NotificationRequest
+from dilemma_zone.application.ports.output.dto import OutputRequest
 
 
 class ManualClock:

@@ -1,6 +1,7 @@
 """주입한 고정 감속도 정책을 제공한다. 제동 성능의 실시간 추정기는 아니다."""
 
-from dilemma_zone.application.contracts import DecelerationPolicy, DrivingContext
+from dilemma_zone.application.ports.common.dto import DrivingContext
+from dilemma_zone.application.ports.deceleration_policy.dto import DecelerationPolicy
 
 
 class FixedDecelerationPolicyAdapter:

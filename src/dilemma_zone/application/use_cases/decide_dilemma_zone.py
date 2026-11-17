@@ -1,32 +1,34 @@
 from dataclasses import replace
 from math import isfinite
 
-from dilemma_zone.application.contracts import (
-    DecelerationPolicy,
-    DilemmaParameters,
-    DilemmaZoneDecision,
-    DilemmaZoneInput,
-    DilemmaZoneResult,
+from dilemma_zone.application.driving_state import DilemmaZoneDecision, DrivingState
+from dilemma_zone.application.observation_validation import ObservationValidator
+from dilemma_zone.application.policies import DilemmaParameters, ValidationPolicy
+from dilemma_zone.application.ports.clock.port import ClockPort
+from dilemma_zone.application.ports.common.dto import (
     DrivingContext,
-    DrivingState,
-    EvidenceRecord,
     Issue,
     Movement,
     SignalColor,
     SignalState,
     SignalTiming,
     TimePoint,
-    ValidationPolicy,
 )
-from dilemma_zone.application.observation_validation import ObservationValidator
-from dilemma_zone.application.ports.inbound import DecideDilemmaZonePort
-from dilemma_zone.application.ports.outbound import (
-    CalculateDilemmaZoneConditionsPort,
-    ClockPort,
-    EvidencePort,
+from dilemma_zone.application.ports.deceleration_policy.dto import DecelerationPolicy
+from dilemma_zone.application.ports.deceleration_policy.port import (
     ReadDecelerationPolicyPort,
 )
-from dilemma_zone.application.state import DrivingStateStore, record_evidence
+from dilemma_zone.application.ports.dilemma_zone_conditions.dto import (
+    DilemmaZoneInput,
+    DilemmaZoneResult,
+)
+from dilemma_zone.application.ports.dilemma_zone_conditions.port import (
+    CalculateDilemmaZoneConditionsPort,
+)
+from dilemma_zone.application.ports.evidence.dto import EvidenceRecord
+from dilemma_zone.application.ports.evidence.port import EvidencePort
+from dilemma_zone.application.ports.inbound import DecideDilemmaZonePort
+from dilemma_zone.application.state_store import DrivingStateStore, record_evidence
 from dilemma_zone.domain.notification_policy import NotificationPolicy
 from dilemma_zone.domain.values import Judgement, classify_conditions
 

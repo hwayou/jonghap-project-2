@@ -2,10 +2,8 @@
 
 from typing import Protocol
 
-from dilemma_zone.application.contracts import (
-    DeliveryReceipt,
-    DrivingState,
-)
+from dilemma_zone.application.driving_state import DrivingState
+from dilemma_zone.application.ports.common.dto import DeliveryReceipt
 
 
 class CollectHardwarePort(Protocol):

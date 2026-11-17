@@ -3,21 +3,26 @@
 from dataclasses import replace
 from threading import RLock
 
-from .contracts import (
+from dilemma_zone.application.ports.common.dto import (
     DeliveryReceipt,
-    DilemmaZoneDecision,
-    DrivingState,
-    EvidenceRecord,
-    HardwareState,
-    ImuSample,
     Issue,
-    ModelResult,
     Observation,
-    PerceptionObservations,
-    PerceptionState,
     TimePoint,
 )
-from .ports.outbound import EvidencePort
+from dilemma_zone.application.ports.evidence.dto import EvidenceRecord
+from dilemma_zone.application.ports.evidence.port import EvidencePort
+from dilemma_zone.application.ports.imu.dto import ImuSample
+from dilemma_zone.application.ports.model_inference.dto import (
+    ModelResult,
+    PerceptionObservations,
+)
+
+from .driving_state import (
+    DilemmaZoneDecision,
+    DrivingState,
+    HardwareState,
+    PerceptionState,
+)
 
 
 class DrivingStateStore:

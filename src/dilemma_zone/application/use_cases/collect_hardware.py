@@ -2,26 +2,22 @@
 
 from threading import RLock
 
-from dilemma_zone.application.contracts import (
-    CameraFrame,
-    DrivingState,
-    EvidenceRecord,
-    ImuSample,
-    Issue,
-    Observation,
+from dilemma_zone.application.driving_state import DrivingState
+from dilemma_zone.application.inference_input_buffer import (
+    InferenceInputBuffer,
     SensorInputs,
-    TimePoint,
 )
-from dilemma_zone.application.inference_input_buffer import InferenceInputBuffer
+from dilemma_zone.application.ports.camera.dto import CameraFrame
+from dilemma_zone.application.ports.camera.port import ReadCameraFramesPort
+from dilemma_zone.application.ports.clock.port import ClockPort
+from dilemma_zone.application.ports.common.dto import Issue, Observation, TimePoint
+from dilemma_zone.application.ports.evidence.dto import EvidenceRecord
+from dilemma_zone.application.ports.evidence.port import EvidencePort
+from dilemma_zone.application.ports.imu.dto import ImuSample
+from dilemma_zone.application.ports.imu.port import ReadImuSamplesPort
 from dilemma_zone.application.ports.inbound import CollectHardwarePort
-from dilemma_zone.application.ports.outbound import (
-    ClockPort,
-    EvidencePort,
-    ReadCameraFramesPort,
-    ReadImuSamplesPort,
-    ReadSpeedObservationPort,
-)
-from dilemma_zone.application.state import DrivingStateStore, record_evidence
+from dilemma_zone.application.ports.speed.port import ReadSpeedObservationPort
+from dilemma_zone.application.state_store import DrivingStateStore, record_evidence
 
 
 class CollectHardwareService(CollectHardwarePort):

@@ -4,15 +4,16 @@ from collections import deque
 from dataclasses import dataclass
 from threading import RLock
 
-from .contracts import (
-    CameraFrame,
-    ImuSample,
-    Issue,
-    ModelInput,
-    ObservationMeta,
-    SensorInputs,
-    TimePoint,
-)
+from dilemma_zone.application.ports.camera.dto import CameraFrame
+from dilemma_zone.application.ports.common.dto import Issue, ObservationMeta, TimePoint
+from dilemma_zone.application.ports.imu.dto import ImuSample
+from dilemma_zone.application.ports.model_inference.dto import ModelInput
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SensorInputs:
+    frames: tuple[CameraFrame, ...] = ()
+    imu_samples: tuple[ImuSample, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

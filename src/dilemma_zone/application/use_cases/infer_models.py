@@ -2,25 +2,25 @@
 
 from collections.abc import Mapping
 
-from dilemma_zone.application.contracts import (
-    DrivingState,
-    EvidenceRecord,
+from dilemma_zone.application.driving_state import DrivingState
+from dilemma_zone.application.inference_input_buffer import InferenceInputBuffer
+from dilemma_zone.application.ports.clock.port import ClockPort
+from dilemma_zone.application.ports.common.dto import (
     Issue,
-    ModelInput,
-    ModelResult,
     MotionObservations,
     Observation,
-    PerceptionObservations,
     TimePoint,
 )
-from dilemma_zone.application.inference_input_buffer import InferenceInputBuffer
+from dilemma_zone.application.ports.evidence.dto import EvidenceRecord
+from dilemma_zone.application.ports.evidence.port import EvidencePort
 from dilemma_zone.application.ports.inbound import InferModelsPort
-from dilemma_zone.application.ports.outbound import (
-    ClockPort,
-    EvidencePort,
-    ModelInferencePort,
+from dilemma_zone.application.ports.model_inference.dto import (
+    ModelInput,
+    ModelResult,
+    PerceptionObservations,
 )
-from dilemma_zone.application.state import DrivingStateStore, record_evidence
+from dilemma_zone.application.ports.model_inference.port import ModelInferencePort
+from dilemma_zone.application.state_store import DrivingStateStore, record_evidence
 
 
 class InferModelsService(InferModelsPort):

@@ -8,9 +8,11 @@
 | --- | --- |
 | [설계 문서](docs/application-design.md) | 경계·유스케이스·관측과 판정 계약·미정 정책 |
 | [application/ports/inbound.py](src/dilemma_zone/application/ports/inbound.py) | 수집·추론·판정·알림·출력의 독립 실행 진입점 |
-| [application/ports/outbound.py](src/dilemma_zone/application/ports/outbound.py) | 센서 입력·속도·모델 추론·판정·알림·출력·기록 계약 |
-| [application/contracts.py](src/dilemma_zone/application/contracts.py) | 앱 소유 관측·판정·전달 계약과 불변 주행상태 스냅샷 |
-| [application/state.py](src/dilemma_zone/application/state.py) | `DrivingStateStore`의 상태 보관·스냅샷·버전 갱신 |
+| [application/ports/](src/dilemma_zone/application/ports/) | 기능별 아웃바운드 호출 계약(`port.py`)과 전달 데이터(`dto.py`) |
+| [application/ports/common/dto.py](src/dilemma_zone/application/ports/common/dto.py) | 여러 포트가 공유하는 시각·관측·주행 맥락·전달 결과 |
+| [application/driving_state.py](src/dilemma_zone/application/driving_state.py) | 불변 주행상태·딜레마존 결정과 현재 판정의 유효성 확인 |
+| [application/policies.py](src/dilemma_zone/application/policies.py) | 판정 계산·관측 검증·알림 반복에 사용하는 정책 설정 |
+| [application/state_store.py](src/dilemma_zone/application/state_store.py) | `DrivingStateStore`의 상태 보관·스냅샷·버전 갱신 |
 | [application/inference_input_buffer.py](src/dilemma_zone/application/inference_input_buffer.py) | 영상·IMU 공유, 용량 제한, 모델별 완료 경계와 입력 해제 |
 | [application/observation_validation.py](src/dilemma_zone/application/observation_validation.py) | 관측의 세션·시계·유효기간·수치 검증 |
 | [use_cases/collect_hardware.py](src/dilemma_zone/application/use_cases/collect_hardware.py) | UC-01A: 입력 취득·버퍼 보관과 하드웨어 관측 갱신 |
@@ -26,6 +28,30 @@
 | [adapter_factory.py](src/dilemma_zone/adapter_factory.py) | 설정 이름으로 포트별 어댑터 생성, `AdapterBindings`로 전달 |
 | [bootstrap.py](src/dilemma_zone/bootstrap.py) | 설정 로드 → 어댑터 선택 → 공통 앱 조립 → 한 번 실행 |
 | [demo.py](src/dilemma_zone/demo.py) | 공통 앱 조립을 사용해 네 판정 조합 실행 |
+
+### 포트와 DTO 위치
+
+아웃바운드 포트는 기능별 디렉터리의 `port.py`에 두고, 해당 기능의 전달 데이터는
+같은 디렉터리의 `dto.py`에 둡니다. 공통 타입은 `ports/common/dto.py`에서 공유합니다.
+시각·속도 포트는 공통 DTO만 사용하므로 별도의 `dto.py`를 두지 않습니다.
+
+| 기능 | 포트 | 전용 DTO |
+| --- | --- | --- |
+| 현재 시각 | [clock/port.py](src/dilemma_zone/application/ports/clock/port.py) | 공통 `TimePoint` 사용 |
+| 자차 속도 | [speed/port.py](src/dilemma_zone/application/ports/speed/port.py) | 공통 `Observation[float]` 사용 |
+| RGB·depth 입력 | [camera/port.py](src/dilemma_zone/application/ports/camera/port.py) | [camera/dto.py](src/dilemma_zone/application/ports/camera/dto.py) |
+| IMU 입력 | [imu/port.py](src/dilemma_zone/application/ports/imu/port.py) | [imu/dto.py](src/dilemma_zone/application/ports/imu/dto.py) |
+| 모델 추론 | [model_inference/port.py](src/dilemma_zone/application/ports/model_inference/port.py) | [model_inference/dto.py](src/dilemma_zone/application/ports/model_inference/dto.py) |
+| 감속도 정책 | [deceleration_policy/port.py](src/dilemma_zone/application/ports/deceleration_policy/port.py) | [deceleration_policy/dto.py](src/dilemma_zone/application/ports/deceleration_policy/dto.py) |
+| 정지·통과 조건 계산 | [dilemma_zone_conditions/port.py](src/dilemma_zone/application/ports/dilemma_zone_conditions/port.py) | [dilemma_zone_conditions/dto.py](src/dilemma_zone/application/ports/dilemma_zone_conditions/dto.py) |
+| 알림 전달 | [notification/port.py](src/dilemma_zone/application/ports/notification/port.py) | [notification/dto.py](src/dilemma_zone/application/ports/notification/dto.py) |
+| 상태 출력 | [output/port.py](src/dilemma_zone/application/ports/output/port.py) | [output/dto.py](src/dilemma_zone/application/ports/output/dto.py) |
+| 근거 기록 | [evidence/port.py](src/dilemma_zone/application/ports/evidence/port.py) | [evidence/dto.py](src/dilemma_zone/application/ports/evidence/dto.py) |
+
+앱의 상태·결정은 `driving_state.py`, 상태 저장소는 `state_store.py`, 정책 설정은
+`policies.py`에 둡니다. 수집 데이터를 버퍼에 전달하는 내부 묶음인 `SensorInputs`는
+`inference_input_buffer.py`에 둡니다. 알림·출력·기록 DTO는 상태를 참조하지만,
+상태는 해당 요청 DTO를 참조하지 않습니다.
 
 ### 실행과 검증
 

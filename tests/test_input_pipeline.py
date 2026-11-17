@@ -14,22 +14,23 @@ from dilemma_zone.adapters.simulation import (
     injected_models,
     synthetic_observations,
 )
-from dilemma_zone.application.contracts import (
-    CameraFrame,
-    DepthImage,
-    ImuSample,
-    ModelInput,
-    ModelResult,
-    ObservationMeta,
-    PerceptionObservations,
-    RgbImage,
+from dilemma_zone.application.inference_input_buffer import (
+    InferenceInputBuffer,
     SensorInputs,
+)
+from dilemma_zone.application.ports.camera.dto import CameraFrame, DepthImage, RgbImage
+from dilemma_zone.application.ports.common.dto import (
+    ObservationMeta,
     SignalColor,
     TimePoint,
-    Vector3,
 )
-from dilemma_zone.application.inference_input_buffer import InferenceInputBuffer
-from dilemma_zone.application.state import DrivingStateStore
+from dilemma_zone.application.ports.imu.dto import ImuSample, Vector3
+from dilemma_zone.application.ports.model_inference.dto import (
+    ModelInput,
+    ModelResult,
+    PerceptionObservations,
+)
+from dilemma_zone.application.state_store import DrivingStateStore
 from dilemma_zone.application.use_cases.collect_hardware import CollectHardwareService
 from dilemma_zone.application.use_cases.infer_models import InferModelsService
 

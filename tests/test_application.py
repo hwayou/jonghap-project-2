@@ -17,26 +17,30 @@ from dilemma_zone.adapters.simulation import (
     injected_models,
     synthetic_observations,
 )
-from dilemma_zone.application.contracts import (
-    CameraFrame,
-    DecelerationPolicy,
+from dilemma_zone.application.driving_state import DrivingState
+from dilemma_zone.application.inference_input_buffer import InferenceInputBuffer
+from dilemma_zone.application.policies import (
     DeliveryPolicy,
     DilemmaParameters,
-    DilemmaZoneInput,
-    DilemmaZoneResult,
+    ValidationPolicy,
+)
+from dilemma_zone.application.ports.camera.dto import CameraFrame
+from dilemma_zone.application.ports.common.dto import (
     DrivingObservations,
-    DrivingState,
-    ImuSample,
     Issue,
-    ModelInput,
     Movement,
     Observation,
     SignalColor,
     TimePoint,
-    ValidationPolicy,
 )
-from dilemma_zone.application.inference_input_buffer import InferenceInputBuffer
-from dilemma_zone.application.state import DrivingStateStore
+from dilemma_zone.application.ports.deceleration_policy.dto import DecelerationPolicy
+from dilemma_zone.application.ports.dilemma_zone_conditions.dto import (
+    DilemmaZoneInput,
+    DilemmaZoneResult,
+)
+from dilemma_zone.application.ports.imu.dto import ImuSample
+from dilemma_zone.application.ports.model_inference.dto import ModelInput
+from dilemma_zone.application.state_store import DrivingStateStore
 from dilemma_zone.application.use_cases.collect_hardware import CollectHardwareService
 from dilemma_zone.application.use_cases.decide_dilemma_zone import (
     DilemmaZoneDecisionService,

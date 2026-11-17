@@ -11,7 +11,7 @@ from dilemma_zone.adapter_factory import build_adapters
 from dilemma_zone.adapters.outbound.console import ConsoleOutput
 from dilemma_zone.adapters.outbound.deceleration import FixedDecelerationPolicyAdapter
 from dilemma_zone.adapters.simulation import InjectedConditionCalculator, MemoryOutput
-from dilemma_zone.application.contracts import OutputRequest
+from dilemma_zone.application.ports.output.dto import OutputRequest
 from dilemma_zone.bootstrap import build_application, run_application
 from dilemma_zone.demo import run_demo
 from dilemma_zone.settings import AdapterSettings, load_settings, read_settings

@@ -2,7 +2,7 @@
 
 import json
 
-from dilemma_zone.application.contracts import OutputRequest
+from dilemma_zone.application.ports.output.dto import OutputRequest
 
 
 class ConsoleOutput:

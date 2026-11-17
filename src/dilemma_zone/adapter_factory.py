@@ -4,6 +4,21 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import cache
 
+from dilemma_zone.application.ports.camera.port import ReadCameraFramesPort
+from dilemma_zone.application.ports.clock.port import ClockPort
+from dilemma_zone.application.ports.deceleration_policy.port import (
+    ReadDecelerationPolicyPort,
+)
+from dilemma_zone.application.ports.dilemma_zone_conditions.port import (
+    CalculateDilemmaZoneConditionsPort,
+)
+from dilemma_zone.application.ports.evidence.port import EvidencePort
+from dilemma_zone.application.ports.imu.port import ReadImuSamplesPort
+from dilemma_zone.application.ports.model_inference.port import ModelInferencePort
+from dilemma_zone.application.ports.notification.port import NotificationPort
+from dilemma_zone.application.ports.output.port import OutputPort
+from dilemma_zone.application.ports.speed.port import ReadSpeedObservationPort
+
 from .adapters.outbound.console import ConsoleOutput
 from .adapters.outbound.deceleration import FixedDecelerationPolicyAdapter
 from .adapters.simulation import (
@@ -18,18 +33,6 @@ from .adapters.simulation import (
     SyntheticImu,
     injected_models,
     synthetic_observations,
-)
-from .application.ports.outbound import (
-    CalculateDilemmaZoneConditionsPort,
-    ClockPort,
-    EvidencePort,
-    ModelInferencePort,
-    NotificationPort,
-    OutputPort,
-    ReadCameraFramesPort,
-    ReadDecelerationPolicyPort,
-    ReadImuSamplesPort,
-    ReadSpeedObservationPort,
 )
 from .settings import Settings
 

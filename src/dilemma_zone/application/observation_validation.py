@@ -3,13 +3,9 @@
 from math import isfinite
 from typing import TypeVar
 
-from dilemma_zone.application.contracts import (
-    DrivingState,
-    Issue,
-    Observation,
-    TimePoint,
-    ValidationPolicy,
-)
+from dilemma_zone.application.driving_state import DrivingState
+from dilemma_zone.application.policies import ValidationPolicy
+from dilemma_zone.application.ports.common.dto import Issue, Observation, TimePoint
 
 T = TypeVar("T")
 

@@ -1,20 +1,15 @@
 from hashlib import sha256
 from uuid import uuid4
 
-from dilemma_zone.application.contracts import (
-    DeliveryPolicy,
-    DeliveryReceipt,
-    EvidenceRecord,
-    Issue,
-    NotificationRequest,
-)
+from dilemma_zone.application.policies import DeliveryPolicy
+from dilemma_zone.application.ports.clock.port import ClockPort
+from dilemma_zone.application.ports.common.dto import DeliveryReceipt, Issue
+from dilemma_zone.application.ports.evidence.dto import EvidenceRecord
+from dilemma_zone.application.ports.evidence.port import EvidencePort
 from dilemma_zone.application.ports.inbound import DeliverNotificationPort
-from dilemma_zone.application.ports.outbound import (
-    ClockPort,
-    EvidencePort,
-    NotificationPort,
-)
-from dilemma_zone.application.state import DrivingStateStore, record_evidence
+from dilemma_zone.application.ports.notification.dto import NotificationRequest
+from dilemma_zone.application.ports.notification.port import NotificationPort
+from dilemma_zone.application.state_store import DrivingStateStore, record_evidence
 from dilemma_zone.domain.values import Judgement, NotificationIntent
 
 

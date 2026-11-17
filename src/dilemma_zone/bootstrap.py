@@ -2,10 +2,11 @@
 
 from dataclasses import dataclass
 
+from dilemma_zone.application.state_store import DrivingStateStore
+
 from .adapter_factory import AdapterBindings, build_adapters
 from .adapters.inbound.runtime import DrivingRuntime
 from .application.inference_input_buffer import InferenceInputBuffer
-from .application.state import DrivingStateStore
 from .application.use_cases.collect_hardware import CollectHardwareService
 from .application.use_cases.decide_dilemma_zone import DilemmaZoneDecisionService
 from .application.use_cases.deliver_notification import DeliverNotificationService

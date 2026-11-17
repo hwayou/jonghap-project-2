@@ -1,18 +1,13 @@
 from uuid import uuid4
 
-from dilemma_zone.application.contracts import (
-    DeliveryReceipt,
-    EvidenceRecord,
-    Issue,
-    OutputRequest,
-)
+from dilemma_zone.application.ports.clock.port import ClockPort
+from dilemma_zone.application.ports.common.dto import DeliveryReceipt, Issue
+from dilemma_zone.application.ports.evidence.dto import EvidenceRecord
+from dilemma_zone.application.ports.evidence.port import EvidencePort
 from dilemma_zone.application.ports.inbound import OutputDrivingStatePort
-from dilemma_zone.application.ports.outbound import (
-    ClockPort,
-    EvidencePort,
-    OutputPort,
-)
-from dilemma_zone.application.state import DrivingStateStore, record_evidence
+from dilemma_zone.application.ports.output.dto import OutputRequest
+from dilemma_zone.application.ports.output.port import OutputPort
+from dilemma_zone.application.state_store import DrivingStateStore, record_evidence
 
 
 class OutputDrivingStateService(OutputDrivingStatePort):
