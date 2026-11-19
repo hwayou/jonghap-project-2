@@ -102,6 +102,8 @@ mypy src tests
 
 기존 TOML의 `[parameters].deceleration_mps2`는 `[deceleration_policy]`로 옮기고 `[adapters]`에 `deceleration_policy = "fixed"`를 추가해야 합니다. 외부 알고리즘은 `request.deceleration_policy.deceleration_mps2`를 읽고, 결과의 `deceleration_policy_version`에 요청한 정책 버전을 반환합니다.
 
+[application]의 `imu_enabled`를 `false`로 바꾸면 IMU 어댑터를 생성하지 않고 두 모델에 RGB·depth 프레임과 빈 IMU 표본 튜플을 전달합니다. `true`(생략 시 기본값)에서는 프레임과 대응하는 IMU 표본이 준비되면 추론합니다. IMU의 효과를 비교할 때는 같은 기록을 두 설정으로 실행하고 두 실행에 모두 포함된 프레임을 비교합니다.
+
 ### 현재 구현의 계약
 
 - **하드웨어 수집:** RGB·depth 프레임은 `ReadCameraFramesPort`, IMU 표본은 `ReadImuSamplesPort`, 속도는 `ReadSpeedObservationPort`로 각각 받습니다. 카메라·IMU 포트의 빈 튜플은 새 데이터가 없음을 뜻합니다. 한쪽 센서 조회가 실패해도 나머지 센서와 속도는 수집합니다. 영상·IMU는 `inference_input_buffer`에 보관합니다. 속도 포트의 `None`은 새 표본이 없음을 뜻하며 이전 관측 시각을 유지합니다. 명시적 취득 불가와 조회 예외는 이전 속도로 대체하지 않습니다. 실제 GPS 속도계 어댑터는 후속 작업입니다.

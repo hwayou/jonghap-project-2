@@ -49,6 +49,7 @@ class Settings:
     parameters: DilemmaParameters
     deceleration_policy: DecelerationPolicy
     delivery: DeliveryPolicy
+    imu_enabled: bool = True
 
 
 def _section(data: Mapping[str, object], name: str) -> Mapping[str, object]:
@@ -111,6 +112,7 @@ def read_settings(path: Path | None = None) -> Settings:
     )
     return Settings(
         session_id=_string(app, "session_id"),
+        imu_enabled=_boolean(app, "imu_enabled") if "imu_enabled" in app else True,
         clock=TimePoint(clock_id=_string(clock, "id"), ns=_integer(clock, "ns")),
         adapters=AdapterSettings(
             **{f.name: _string(adapters, f.name) for f in fields(AdapterSettings)}

@@ -1,6 +1,8 @@
 # 모의 주행용 예시 설정이다. 실차 운행에 쓸 값은 별도로 검증해야 한다.
 [application]
 session_id = "test-session"
+# false면 IMU 없이 RGB·depth 프레임만으로 추론한다.
+imu_enabled = true
 
 [clock]
 id = "test-clock"

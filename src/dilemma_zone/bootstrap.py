@@ -38,6 +38,9 @@ def build_application(adapters: AdapterBindings, settings: Settings) -> Applicat
     2. 각 유스케이스에 필요한 어댑터와 정책을 연결한다.
     3. 유스케이스를 호출할 런타임과 상태 저장소를 함께 반환한다.
     """
+    if settings.imu_enabled and adapters.imu is None:
+        raise ValueError("IMU is enabled but no IMU adapter was provided")
+
     store = DrivingStateStore(settings.session_id)
     inference_input_buffer = InferenceInputBuffer(
         session_id=settings.session_id,
@@ -47,6 +50,7 @@ def build_application(adapters: AdapterBindings, settings: Settings) -> Applicat
         max_imu_samples=settings.buffer.max_imu_samples,
         max_in_flight=settings.buffer.max_in_flight,
         imu_window_ns=settings.buffer.imu_window_ns,
+        imu_enabled=settings.imu_enabled,
     )
 
     collector = CollectHardwareService(
@@ -54,7 +58,7 @@ def build_application(adapters: AdapterBindings, settings: Settings) -> Applicat
         inference_input_buffer=inference_input_buffer,
         app_clock=adapters.clock,
         camera_reader=adapters.camera,
-        imu_reader=adapters.imu,
+        imu_reader=adapters.imu if settings.imu_enabled else None,
         vehicle_speed_reader=adapters.speed,
         evidence_recorder=adapters.evidence,
     )

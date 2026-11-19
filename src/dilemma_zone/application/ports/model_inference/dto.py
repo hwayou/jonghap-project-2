@@ -19,8 +19,9 @@ from dilemma_zone.application.ports.imu.dto import ImuSample
 class ModelInput:
     """모든 모델에 공통으로 전달할 카메라 프레임 하나와 IMU 표본을 묶는다.
 
-    sequence는 버퍼가 1부터 매기는 입력 순번이다. imu_samples에는 프레임 촬영
-    시각을 끝으로 하는 조회 구간에서 얻은 표본이 하나 이상 들어간다.
+    sequence는 버퍼가 1부터 매기는 입력 순번이다. IMU를 사용하면 imu_samples에
+    프레임 촬영 시각까지의 조회 구간에서 얻은 표본이 하나 이상 들어간다.
+    IMU를 끄면 imu_samples는 빈 튜플이다.
     """
 
     sequence: int

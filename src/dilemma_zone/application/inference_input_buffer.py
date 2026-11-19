@@ -44,6 +44,7 @@ class InferenceInputBuffer:
         max_imu_samples: int,
         max_in_flight: int,
         imu_window_ns: int,
+        imu_enabled: bool = True,
     ) -> None:
         if not session_id.strip() or not clock_id.strip():
             raise ValueError("buffer requires a session and common clock")
@@ -65,6 +66,7 @@ class InferenceInputBuffer:
         self.max_imu_samples = max_imu_samples
         self.max_in_flight = max_in_flight
         self.imu_window_ns = imu_window_ns
+        self._imu_enabled = imu_enabled
         self._lock = RLock()
         self._frames: dict[int, CameraFrame] = {}
         self._imu: deque[ImuSample] = deque()
@@ -98,7 +100,7 @@ class InferenceInputBuffer:
         return True
 
     def _trim_imu(self) -> None:
-        if not self._frames:
+        if not self._imu or not self._frames:
             return
         earliest = min(self._at(f.meta).ns for f in self._frames.values())
         cutoff = earliest - self.imu_window_ns
@@ -177,6 +179,8 @@ class InferenceInputBuffer:
                     self._last_frame = frame.meta
                 except (ValueError, BufferError) as exc:
                     issues.append(Issue(code="input_buffer_rejected", detail=str(exc)))
+            if not self._imu_enabled:
+                return tuple(issues)
             self._trim_imu()
             for sample in inputs.imu_samples:
                 try:
@@ -205,8 +209,9 @@ class InferenceInputBuffer:
         """아직 사용하지 않은 첫 프레임과 해당 촬영 구간의 IMU 표본을 반환한다.
 
         IMU 구간은 촬영 시각에서 imu_window_ns를 뺀 시점부터 촬영 시각까지이며
-        양 끝을 포함한다. 해당 프레임이나 표본이 없거나 동시 처리 한도에 도달하면
-        None을 반환한다.
+        양 끝을 포함한다. IMU를 사용하지 않으면 빈 표본 튜플을 전달한다.
+        프레임이 없거나, IMU를 사용하는데 대응 표본이 없거나, 동시 처리 한도에
+        도달하면 None을 반환한다.
         """
         with self._lock:
             if len(self._active) >= self.max_in_flight:
@@ -214,14 +219,16 @@ class InferenceInputBuffer:
             for sequence, frame in self._frames.items():
                 if sequence in self._started:
                     continue
-                at = self._at(frame.meta).ns
-                imu = tuple(
-                    s
-                    for s in self._imu
-                    if at - self.imu_window_ns <= self._at(s.meta).ns <= at
-                )
-                if not imu:
-                    return None
+                imu: tuple[ImuSample, ...] = ()
+                if self._imu_enabled:
+                    at = self._at(frame.meta).ns
+                    imu = tuple(
+                        s
+                        for s in self._imu
+                        if at - self.imu_window_ns <= self._at(s.meta).ns <= at
+                    )
+                    if not imu:
+                        return None
                 self._started.add(sequence)
                 self._active[sequence] = set(self.model_ids)
                 return ModelInput(sequence=sequence, frame=frame, imu_samples=imu)

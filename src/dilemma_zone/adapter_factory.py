@@ -46,7 +46,7 @@ class AdapterBindings:
 
     clock: ClockPort
     camera: ReadCameraFramesPort
-    imu: ReadImuSamplesPort
+    imu: ReadImuSamplesPort | None
     speed: ReadSpeedObservationPort
     models: Mapping[str, ModelInferencePort]
     algorithm: CalculateDilemmaZoneConditionsPort
@@ -98,12 +98,14 @@ def build_adapters(settings: Settings) -> AdapterBindings:
                 "synthetic": lambda: SyntheticCamera(clock, settings.session_id),
             },
         ),
-        imu=_select(
-            "imu",
-            selected.imu,
-            {
-                "synthetic": lambda: SyntheticImu(clock, settings.session_id),
-            },
+        imu=(
+            _select(
+                "imu",
+                selected.imu,
+                {"synthetic": lambda: SyntheticImu(clock, settings.session_id)},
+            )
+            if settings.imu_enabled
+            else None
         ),
         speed=_select("speed", selected.speed, {"replay": source}),
         models={

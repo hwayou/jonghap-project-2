@@ -10,7 +10,11 @@ from tempfile import TemporaryDirectory
 from dilemma_zone.adapter_factory import build_adapters
 from dilemma_zone.adapters.outbound.console import ConsoleOutput
 from dilemma_zone.adapters.outbound.deceleration import FixedDecelerationPolicyAdapter
-from dilemma_zone.adapters.simulation import InjectedConditionCalculator, MemoryOutput
+from dilemma_zone.adapters.simulation import (
+    InjectedConditionCalculator,
+    InjectedModel,
+    MemoryOutput,
+)
 from dilemma_zone.application.ports.output.dto import OutputRequest
 from dilemma_zone.bootstrap import build_application, run_application
 from dilemma_zone.demo import run_demo
@@ -39,6 +43,32 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(
             record["deceleration_policy"]["applicability"], policy.applicability
         )
+
+    def test_imu_mode_controls_model_inputs_in_a_full_run(self) -> None:
+        original = files("dilemma_zone").joinpath("default.toml").read_text()
+        for imu_enabled in (True, False):
+            with (
+                self.subTest(imu_enabled=imu_enabled),
+                TemporaryDirectory() as directory,
+            ):
+                custom = original.replace(
+                    "imu_enabled = true", f"imu_enabled = {str(imu_enabled).lower()}"
+                )
+                if not imu_enabled:
+                    custom = custom.replace('imu = "synthetic"', 'imu = "unused"')
+                path = Path(directory) / "settings.toml"
+                path.write_text(custom)
+                settings = read_settings(path)
+                adapters = build_adapters(settings)
+                self.assertEqual(adapters.imu is not None, imu_enabled)
+                app = build_application(adapters, settings)
+                with redirect_stdout(io.StringIO()):
+                    run_application(app)
+                self.assertEqual(len(app.store.snapshot().perception.results), 2)
+                for model in adapters.models.values():
+                    assert isinstance(model, InjectedModel)
+                    self.assertEqual(len(model.calls), 1)
+                    self.assertEqual(bool(model.calls[0].imu_samples), imu_enabled)
 
     def test_custom_toml_selects_memory_output_and_propagates_session(self) -> None:
         original = files("dilemma_zone").joinpath("default.toml").read_text()

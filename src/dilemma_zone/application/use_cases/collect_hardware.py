@@ -49,7 +49,7 @@ class CollectHardwareService(CollectHardwarePort):
         inference_input_buffer: InferenceInputBuffer,
         app_clock: ClockPort,
         camera_reader: ReadCameraFramesPort,
-        imu_reader: ReadImuSamplesPort,
+        imu_reader: ReadImuSamplesPort | None,
         vehicle_speed_reader: ReadSpeedObservationPort,
         evidence_recorder: EvidencePort,
     ) -> None:
@@ -107,6 +107,8 @@ class CollectHardwareService(CollectHardwarePort):
             return ()
 
     def _read_imu_samples(self, issues: list[Issue]) -> tuple[ImuSample, ...]:
+        if self.imu_reader is None:
+            return ()
         try:
             imu_samples = self.imu_reader.read_samples()
             if not isinstance(imu_samples, tuple) or any(
