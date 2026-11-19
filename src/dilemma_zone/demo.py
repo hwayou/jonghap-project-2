@@ -1,4 +1,4 @@
-"""Run the four injected decision combinations using the common application builder."""
+"""정지·통과 가능 여부의 네 가지 조합으로 판정과 알림을 시연한다."""
 
 from .adapter_factory import build_adapters
 from .adapters.simulation import InjectedConditionCalculator

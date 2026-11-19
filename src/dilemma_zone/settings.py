@@ -1,4 +1,4 @@
-"""Typed startup settings loaded from TOML or the bundled synthetic example."""
+"""TOML에서 앱 실행 설정을 읽는다."""
 
 import argparse
 import tomllib
@@ -39,24 +39,7 @@ class BufferSettings:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Settings:
-    """앱 실행과 유스케이스 조립에 필요한 설정을 묶는다.
-
-    Attributes:
-
-        [실행 설정]
-        session_id: 실행 세션 ID
-        clock:      시험용 시계의 초기 시각
-        adapters:   역할별 어댑터 선택 설정
-
-        [버퍼 설정]
-        buffer:     보관 용량·동시 처리 한도·IMU 조회 구간
-
-        [정책·설정]
-        validation: 관측 유효성 및 복구 허용 기준
-        parameters: 판정 계산에 필요한 매개변수
-        deceleration_policy: 고정 감속도 어댑터에 주입할 정책과 근거
-        delivery:   성공한 알림의 반복 전달 정책
-    """
+    """한 세션에서 사용할 어댑터, 입력 버퍼의 한도, 판정과 알림 정책을 묶는다."""
 
     session_id: str
     clock: TimePoint
@@ -104,6 +87,7 @@ def _number(data: Mapping[str, object], name: str) -> float:
 
 
 def read_settings(path: Path | None = None) -> Settings:
+    """지정한 TOML 파일을 읽는다. 경로를 생략하면 패키지에 포함된 모의 주행 설정을 사용한다."""
     text = (
         path.read_text(encoding="utf-8")
         if path is not None

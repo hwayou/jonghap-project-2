@@ -1,4 +1,4 @@
-"""런타임·구동 어댑터가 호출하고 앱 유스케이스가 구현하는 진입점."""
+"""런타임이 수집·추론·판정·알림·출력을 요청하는 포트."""
 
 from typing import Protocol
 
@@ -7,51 +7,48 @@ from dilemma_zone.application.ports.common.dto import DeliveryReceipt
 
 
 class CollectHardwarePort(Protocol):
-    """UC-01A: acquire inputs into the buffer and update hardware observations only."""
+    """추론 입력을 버퍼에 저장하고 하드웨어 관측을 갱신한다(UC-01A).
+
+    모델 실행과 독립적으로 호출할 수 있다. 수집 후의 주행상태를 반환한다.
+    """
 
     def collect(self) -> DrivingState: ...
 
 
 class InferModelsPort(Protocol):
-    """UC-01B: run models on a shared input and update perception observations only."""
+    """같은 입력으로 각 모델을 실행하고 추론 결과를 반영한다(UC-01B).
+
+    버퍼에서 입력을 확보할 수 없으면 현재 주행상태를 그대로 반환한다.
+    """
 
     def infer(self) -> DrivingState: ...
 
 
 class DecideDilemmaZonePort(Protocol):
-    """UC-02: 수집된 관측을 판정하고 판정·근거·요구 알림 상태를 갱신한다.
+    """현재 관측으로 판정과 알림 상태를 정하고 최신 주행상태를 반환한다(UC-02).
 
-    수집 완료 후 또는 판정 주기에 런타임이 호출하며 DilemmaZoneDecisionService가
-    구현한다. 외부 판정 포트로 정지·통과 조건을 구한 뒤 내부 도메인 알림 정책을
-    적용한다. 새 관측이 없어도 시간 경과에 따른 만료·잔여시간을 재평가할 수 있다.
-    반환값은 최신 주행상태이며, 호출 도중 새 관측이 들어오면 이전 버전의 판정은
-    현재 상태에 반영하지 않는다. 알림의 실제 전달은 UC-03이 담당한다.
+    새 관측이 없어도 호출 시각을 기준으로 관측 만료 여부와 황색 신호의
+    남은 시간을 다시 확인한다. 판정 도중 관측 버전이 바뀌면 그 판정은 저장하지 않는다.
     """
 
     def decide(self) -> DrivingState: ...
 
 
 class DeliverNotificationPort(Protocol):
-    """UC-03: 주행상태를 확인해 필요한 알림을 전달하고 전달 결과를 기록한다.
+    """현재 판정과 반복 정책에 따라 알림을 전달한다(UC-03).
 
-    알림 폴링 타이머·메시지 큐 소비자가 호출하며 DeliverNotificationService가
-    구현한다. 관측·판정 버전과 유효성, 마지막 전달·반복 정책을 확인한 뒤
-    NotificationPort를 호출한다. 포트 자체가 폴링이나 큐를 생성하지는 않는다.
-
-    실제 전달을 시도하면 성공·실패를 담은 DeliveryReceipt를 반환한다.
-    반복 억제 등으로 새 전달이 필요 없으면 None을 반환하며, 이는 실패가 아니다.
+    전달을 시도하면 성공 여부와 실패 사유를 기록해 반환한다.
+    반복 정책에 따라 전달을 건너뛰면 None을 반환한다.
     """
 
     def deliver(self) -> DeliveryReceipt | None: ...
 
 
 class OutputDrivingStatePort(Protocol):
-    """UC-04: 주행상태를 출력 어댑터에 전달하고 출력 결과를 기록한다.
+    """같은 스냅샷에서 읽은 주행상태와 유효한 판정을 출력한다(UC-04).
 
-    화면 등의 갱신 주기에 런타임이 호출하며 OutputDrivingStateService가 구현한다.
-    일관된 스냅샷과 현재 유효한 판정을 OutputPort로 전달한 뒤, 처리 버전·시각과
-    성공·실패를 담은 DeliveryReceipt를 반환한다. 출력 실패는 판정 결과와 구분해
-    기록하며, 구체적인 화면 구성은 출력 어댑터가 담당한다.
+    출력을 시도한 상태 버전과 처리 시각, 성공 여부를 반환한다.
+    출력 실패는 판정과 별도로 기록한다.
     """
 
     def output(self) -> DeliveryReceipt: ...

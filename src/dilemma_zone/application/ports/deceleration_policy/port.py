@@ -7,11 +7,11 @@ from dilemma_zone.application.ports.deceleration_policy.dto import DecelerationP
 
 
 class ReadDecelerationPolicyPort(Protocol):
-    """UC-02가 검증한 주행 맥락에 적용할 제동 감속도 정책을 조회한다.
+    """주어진 주행 맥락에서 제동 계산에 쓸 감속도 정책을 반환한다.
 
-    센서의 현재 가속도가 아닌 계산에 사용할 양수 감속도(m/s²)를 반환한다.
-    제공자는 출처·적용 조건·버전을 포함한 불변 정책을 반환하고, 조회 실패나
-    적용할 수 없는 맥락은 예외로 알린다. UC-02는 실패 시 계산을 호출하지 않는다.
+    감속도(m/s²)는 양수이며 정책에 출처·적용 조건·버전을 함께 담는다.
+    정책을 조회할 수 없거나 해당 맥락에 적용할 수 없으면 예외를 일으킨다.
+    이때 판정 서비스는 정지·통과 조건 계산을 건너뛴다.
     """
 
     def read_policy(self, context: DrivingContext) -> DecelerationPolicy: ...

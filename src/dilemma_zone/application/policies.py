@@ -26,7 +26,7 @@ class DilemmaParameters:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ValidationPolicy:
-    """#63에서 정할 값은 호출 측이 주입한다. 내장 실차 기준값은 없다."""
+    """관측의 유효기간, 관측 시각 간 최대 차이, 판단불가 후 복구 기한을 나노초로 지정한다."""
 
     max_age_ns: int
     max_skew_ns: int
@@ -44,7 +44,10 @@ class ValidationPolicy:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DeliveryPolicy:
-    """None은 같은 신호 사건·알림 상태의 성공한 전달을 반복하지 않는 시험 설정."""
+    """같은 알림을 성공적으로 전달한 뒤 다시 보내기까지의 최소 간격을 정한다.
+
+    repeat_interval_ns가 None이면 직전에 성공한 알림과 내용이 같을 때 전달을 건너뛴다.
+    """
 
     repeat_interval_ns: int | None
 

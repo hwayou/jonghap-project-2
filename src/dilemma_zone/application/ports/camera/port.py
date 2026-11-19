@@ -6,12 +6,14 @@ from dilemma_zone.application.ports.camera.dto import CameraFrame
 
 
 class ReadCameraFramesPort(Protocol):
-    """촬영 시각이 대응하는 RGB·depth 묶음을 읽는다. 빈 튜플은 새 입력 없음이다.
+    """같은 촬영 묶음의 RGB 영상과 깊이 영상을 읽는다.
 
-    카메라 어댑터가 depth를 원본 RGB 좌표에 정렬하고 CameraFrame으로 반환한다.
-    깊이는 패딩 없는 uint16 little-endian 형식이며 scale_m으로 미터로 환산한다.
-    공통 촬영 메타데이터의 calibration_id로 적용한 보정정보를 식별한다.
-    RGB 또는 depth 취득 실패는 예외로 알리며, 이전 depth를 새 RGB에 붙이지 않는다.
+    어댑터는 깊이 영상을 원본 RGB 좌표에 맞추고 보정 정보를 calibration_id로
+    지정한다. meta에 촬영 시각과 수신 시각을 담고, 촬영 시계와 앱의 시계가
+    다르면 공통 시계로 환산한 촬영 시각도 제공한다.
+
+    새 프레임이 없으면 빈 튜플을 반환한다. 어느 한쪽 영상을 얻지 못하면
+    예외를 일으킨다.
     """
 
     def read_frames(self) -> tuple[CameraFrame, ...]: ...

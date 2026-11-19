@@ -1,4 +1,4 @@
-"""모든 값과 판정 결과를 명시적으로 주입하는 시험 어댑터. 추정 성능을 나타내지 않는다."""
+"""미리 정한 센서 관측과 계산 결과로 앱의 동작을 시험하는 어댑터."""
 
 from collections.abc import Callable
 from dataclasses import replace
@@ -34,6 +34,8 @@ from dilemma_zone.application.ports.output.dto import OutputRequest
 
 
 class ManualClock:
+    """advance()를 호출할 때만 지정한 나노초만큼 흐르는 시험용 시계."""
+
     def __init__(self, at: TimePoint) -> None:
         self.at = at
 
@@ -47,7 +49,7 @@ class ManualClock:
 
 
 class ReplayObservations:
-    """Mutable synthetic scenario, shared by the speed and injected model fixtures."""
+    """속도 어댑터와 시험용 모델이 함께 읽는 모의 주행 관측을 보관한다."""
 
     def __init__(self, observations: DrivingObservations) -> None:
         self.current = observations
@@ -113,7 +115,7 @@ class SyntheticImu(_SyntheticSensor):
 
 
 class InjectedModel:
-    """Returns injected observations, not an actual inference result."""
+    """미리 지정한 관측값을 입력 프레임에 대한 모델 결과로 반환한다."""
 
     def __init__(
         self, model_id: str, observations: Callable[[], PerceptionObservations]
@@ -140,7 +142,7 @@ class InjectedModel:
 
 
 def injected_models(source: ReplayObservations) -> dict[str, InjectedModel]:
-    # This split belongs to the fixture; actual model responsibilities are still open.
+    # 시험에서는 두 모델이 각각 신호와 차량 움직임을 맡는다.
     def first() -> PerceptionObservations:
         o = source.current
         return PerceptionObservations(
@@ -157,7 +159,7 @@ def injected_models(source: ReplayObservations) -> dict[str, InjectedModel]:
 
 
 class InjectedConditionCalculator:
-    """네 조건 조합의 흐름을 시험한다. 정지·통과 수식은 구현하지 않는다."""
+    """미리 지정한 정지·통과 가능 여부를 반환해 각 조합의 판정 흐름을 시험한다."""
 
     def __init__(self, can_stop: bool | None, can_pass: bool | None) -> None:
         self.can_stop = can_stop
@@ -226,7 +228,7 @@ class MemoryOutput:
 def synthetic_observations(
     at: TimePoint, *, session_id: str = "test-session"
 ) -> DrivingObservations:
-    """실제 측정값이 아닌 고정 시험 입력. 모든 수치는 테스트·데모에서만 사용한다."""
+    """지정한 세션과 시각을 기준으로 테스트와 데모에 쓸 모의 관측을 만든다."""
     context = DrivingContext(
         approach_id="test-approach",
         movement=Movement.STRAIGHT,

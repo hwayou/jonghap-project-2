@@ -1,4 +1,4 @@
-"""Load settings, select adapters, compose the application, and run one cycle."""
+"""설정에 맞는 어댑터와 유스케이스를 연결하고 앱을 한 차례 실행한다."""
 
 from dataclasses import dataclass
 
@@ -25,23 +25,19 @@ def main() -> None:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Application:
-    """조립한 앱의 실행 진입점과 공유 상태 저장소를 보관한다.
-
-    Attributes:
-
-        [실행 진입점]
-        runtime: 유스케이스 호출을 담당하는 런타임
-
-        [데이터 보관]
-        store:   주행상태 및 판정결과 저장소
-    """
+    """앱의 실행 진입점과 같은 세션의 주행상태 저장소를 제공한다."""
 
     runtime: DrivingRuntime
     store: DrivingStateStore
 
 
 def build_application(adapters: AdapterBindings, settings: Settings) -> Application:
-    # Shared state and inputs: every use case receives the same instances.
+    """주어진 어댑터와 설정을 한 세션의 앱으로 조립한다.
+
+    1. 모든 유스케이스가 공유할 상태 저장소와 수집·추론이 공유할 입력 버퍼를 만든다.
+    2. 각 유스케이스에 필요한 어댑터와 정책을 연결한다.
+    3. 유스케이스를 호출할 런타임과 상태 저장소를 함께 반환한다.
+    """
     store = DrivingStateStore(settings.session_id)
     inference_input_buffer = InferenceInputBuffer(
         session_id=settings.session_id,
@@ -53,7 +49,6 @@ def build_application(adapters: AdapterBindings, settings: Settings) -> Applicat
         imu_window_ns=settings.buffer.imu_window_ns,
     )
 
-    # Use cases: inject explicit port implementations and application policies.
     collector = CollectHardwareService(
         state_store=store,
         inference_input_buffer=inference_input_buffer,
@@ -94,7 +89,6 @@ def build_application(adapters: AdapterBindings, settings: Settings) -> Applicat
         evidence=adapters.evidence,
     )
 
-    # Runtime: depend on inbound contracts, not on concrete adapter choices.
     runtime = DrivingRuntime(
         collector=collector,
         inferencer=inferencer,
@@ -106,7 +100,7 @@ def build_application(adapters: AdapterBindings, settings: Settings) -> Applicat
 
 
 def run_application(app: Application) -> None:
-    """Run one configured cycle; continuous device scheduling is a separate concern."""
+    """설정한 앱의 수집부터 출력까지 한 차례 실행한다."""
     app.runtime.run_once()
 
 

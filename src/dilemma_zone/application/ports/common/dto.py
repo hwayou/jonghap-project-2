@@ -8,6 +8,8 @@ from typing import Literal
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Issue:
+    """code로 문제의 종류를 구분하고, detail에 대상이나 구체적인 사유를 적는다."""
+
     code: str
     detail: str
 
@@ -29,12 +31,16 @@ class TimePoint:
 
 
 class Movement(StrEnum):
+    """차량의 진행 방향. 방향을 확인할 수 없으면 UNKNOWN을 쓴다."""
+
     STRAIGHT = "straight"
     LEFT = "left"
     UNKNOWN = "unknown"
 
 
 class SignalColor(StrEnum):
+    """관측한 신호 색. 색을 확인할 수 없으면 UNKNOWN을 쓴다."""
+
     RED = "red"
     YELLOW = "yellow"
     GREEN = "green"
@@ -43,6 +49,12 @@ class SignalColor(StrEnum):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DrivingContext:
+    """차량이 어느 진입로에서 어느 방향으로 가는지, 어떤 신호와 정지선이 적용되는지 나타낸다.
+
+    진입로·신호·정지선 중 하나라도 식별하지 못하거나 진행 방향이 UNKNOWN이면
+    정지·통과 가능 여부를 판단할 수 없다.
+    """
+
     approach_id: str | None
     movement: Movement
     signal_id: str | None
@@ -51,6 +63,12 @@ class DrivingContext:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SignalState:
+    """특정 진입로와 진행 방향에 적용되는 신호의 현재 색을 담는다.
+
+    황색 신호의 남은 시간을 계산하려면 yellow_event_id로 이번 황색 신호를
+    식별하고, yellow_started_at에 확인된 황색 전환 시각을 담아야 한다.
+    """
+
     approach_id: str
     signal_id: str
     movement: Movement
@@ -61,6 +79,8 @@ class SignalState:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SignalTiming:
+    """해당 신호와 진행 방향에서 황색 신호가 지속되는 전체 시간(초)을 담는다."""
+
     signal_id: str
     movement: Movement
     yellow_duration_s: float
@@ -72,6 +92,14 @@ class SignalTiming:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ObservationMeta:
+    """관측의 식별자와 출처, 측정 시각과 수신 시각을 담는다.
+
+    source_at은 원래 측정 시각이고 received_at은 앱이 표본을 받은 시각이다.
+    다른 시계에서 측정했으면 공통 시계로 환산한 측정 시각을 aligned_at에 담는다.
+    record_id는 개별 표본을, target_id는 그 표본이 가리키는 신호나 정지선을
+    식별한다. confidence가 있으면 0부터 1까지의 유한한 값이어야 한다.
+    """
+
     session_id: str
     record_id: str
     provider_id: str
@@ -97,6 +125,8 @@ class ObservationMeta:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Observation[T]:
+    """관측값을 얻지 못하면 value를 None으로 두고 issues에 사유를 하나 이상 담는다."""
+
     value: T | None
     meta: ObservationMeta
     issues: tuple[Issue, ...] = ()
@@ -108,6 +138,12 @@ class Observation[T]:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class MotionObservations:
+    """정지선까지의 거리(m)와 예상 도달 시간(초), 차량 가속도(m/s²)를 담는다.
+
+    거리와 도달 시간의 target_id는 판정 대상 정지선을 가리켜야 한다.
+    가속도는 음수일 수 있으며, 제동 계산에 가정한 감속도는 별도 정책에서 정한다.
+    """
+
     distance: Observation[float] | None = None
     arrival_time: Observation[float] | None = None
     acceleration: Observation[float] | None = None
@@ -115,7 +151,7 @@ class MotionObservations:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DrivingObservations:
-    """Read-only projection of hardware and perception for UC-02."""
+    """하드웨어에서 읽은 속도와 모델이 추론한 관측을 판정용으로 묶는다."""
 
     direction: Observation[DrivingContext] | None = None
     speed: Observation[float] | None = None
@@ -130,6 +166,13 @@ class DrivingObservations:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DeliveryReceipt:
+    """알림 전달이나 상태 출력이 끝난 시각과 성공 여부를 기록한다.
+
+    state_version과 decision_version은 요청 당시의 버전이다. delivery_key는
+    한 번의 전달을 식별하며, 같은 알림을 재시도할 때는 이전 키를 쓴다.
+    semantic_key는 알림에서는 같은 내용을, 출력에서는 같은 상태 버전을 식별한다.
+    """
+
     delivery_key: str
     semantic_key: str
     state_version: int

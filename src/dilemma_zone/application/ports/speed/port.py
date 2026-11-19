@@ -6,11 +6,14 @@ from dilemma_zone.application.ports.common.dto import Observation
 
 
 class ReadSpeedObservationPort(Protocol):
-    """자차 속도를 취득·추정 방식과 독립적으로 조회한다.
+    """차량의 속력(m/s)과 측정 시각·출처·품질을 반환한다.
 
-    UC-01A가 호출하고 GPS 등 속도 제공 어댑터가 구현한다.
-    속력은 m/s 단위의 0 이상 유한값이며, 원천 시각·출처·품질을 함께 반환한다.
-    실제 정차인 0과 취득 불가인 Observation(value=None, issues=...)를 구분한다.
+    속력은 0 이상의 유한한 값이며 0은 정차를 뜻한다. 새 표본이 없으면 None을
+    반환해 이전 관측을 유지한다. 새 표본에서 속력을 얻지 못했으면 관측값을
+    None으로 두고 issues에 사유를 담는다.
+
+    측정 시각과 수신 시각을 함께 제공한다. 조회 예외가 발생하면 수집기는
+    속도 관측을 비우고 실패 사유를 기록한다.
     """
 
     def read_speed(self) -> Observation[float] | None: ...

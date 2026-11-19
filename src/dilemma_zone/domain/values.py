@@ -17,6 +17,10 @@ class NotificationIntent(StrEnum):
 
 
 def classify_conditions(can_stop: bool | None, can_pass: bool | None) -> Judgement:
+    """정지·통과 가능 여부를 판정으로 변환한다.
+
+    두 값이 모두 None이면 판단불가다. 그 밖에는 두 값이 모두 bool이어야 한다.
+    """
     if can_stop is None and can_pass is None:
         return Judgement.UNDETERMINED
     if type(can_stop) is not bool or type(can_pass) is not bool:

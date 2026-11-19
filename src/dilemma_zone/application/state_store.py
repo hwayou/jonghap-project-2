@@ -1,4 +1,4 @@
-"""공유 주행상태의 보관·버전 관리와 처리 결과 반영."""
+"""주행상태와 처리 결과를 버전별로 갱신하는 저장소."""
 
 from dataclasses import replace
 from threading import RLock
@@ -26,21 +26,10 @@ from .driving_state import (
 
 
 class DrivingStateStore:
-    """주행상태와 처리 결과를 갱신하고 불변 스냅샷을 제공한다.
+    """같은 세션의 관측·판정·전달 결과를 갱신하고 불변 스냅샷을 제공한다.
 
-    외부 포트 호출 중에는 상태 잠금을 잡지 않는다.
-
-    Attributes:
-
-        [데이터 보관]
-        _state:            현재 주행상태 스냅샷
-
-        [동시 접근 제어]
-        _lock:             상태 조회·갱신 잠금
-        inference_lock:    추론 작업 간 중복 실행 방지 잠금
-        decision_lock:     판정 작업 간 중복 실행 방지 잠금
-        notification_lock: 알림 작업 간 중복 실행 방지 잠금
-        output_lock:       출력 작업 간 중복 실행 방지 잠금
+    상태 잠금은 조회·갱신 중에만 유지한다. 외부 포트를 호출할 때는 상태 잠금을
+    풀어 다른 작업이 최신 상태를 읽거나 갱신할 수 있게 한다.
     """
 
     def __init__(self, session_id: str) -> None:
@@ -58,6 +47,7 @@ class DrivingStateStore:
             return self._state
 
     def _publish(self, state: DrivingState) -> DrivingState:
+        """상태 버전을 높이고, 판정용 관측·추론 입력 순번·추론 사유가 바뀌면 관측 버전도 높인다."""
         previous = self._state
         changed = (
             state.observations != previous.observations
@@ -106,6 +96,7 @@ class DrivingStateStore:
         at: TimePoint,
         issues: tuple[Issue, ...],
     ) -> bool:
+        """더 큰 입력 순번의 추론 결과만 저장한다. 저장하면 True, 같은 순번이나 이전 순번이면 False를 반환한다."""
         with self._lock:
             s = self._state
             if input_sequence <= s.perception.input_sequence:
@@ -126,6 +117,11 @@ class DrivingStateStore:
             return True
 
     def publish_decision(self, decision: DilemmaZoneDecision) -> bool:
+        """판정을 저장하면 True를 반환한다.
+
+        판정에 사용한 관측 버전이 현재 버전과 다르거나 같은 시계에서 판정 시각이
+        기존 판정보다 이르면 기존 상태를 유지하고 False를 반환한다.
+        """
         with self._lock:
             s = self._state
             if decision.observation_version != s.observation_version:
@@ -171,6 +167,7 @@ class DrivingStateStore:
 def record_evidence(
     store: DrivingStateStore, port: EvidencePort, record: EvidenceRecord
 ) -> None:
+    """처리 근거를 기록한다. 실패하면 recording_issue에 사유를 남기고 다음 기록에 성공하면 지운다."""
     try:
         port.record(record)
     except Exception as exc:

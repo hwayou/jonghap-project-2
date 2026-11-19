@@ -1,4 +1,4 @@
-"""Console implementation of the application's output port."""
+"""현재 판정과 알림 전달 결과를 JSON 한 줄로 출력한다."""
 
 import json
 

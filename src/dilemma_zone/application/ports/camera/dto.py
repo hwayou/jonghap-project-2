@@ -8,7 +8,7 @@ from dilemma_zone.application.ports.common.dto import ObservationMeta
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class RgbImage:
-    """RGB 영상 데이터. 인코딩과 원본 영상 크기는 카메라 어댑터가 명시한다."""
+    """원본 영상의 크기와 인코딩을 담는다. rgb8은 픽셀당 3바이트를 연속으로 저장한다."""
 
     data: bytes
     encoding: str
@@ -30,20 +30,10 @@ class RgbImage:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DepthImage:
-    """RGB 픽셀에 정렬한 깊이 영상. 행 우선 uint16 little-endian 형식이다.
+    """RGB 픽셀에 맞춘 깊이값을 행 순서대로 저장한다.
 
-    원시값에 scale_m을 곱하면 카메라 광축 방향의 깊이(m)가 된다.
-    원시값 0은 측정 불가를 뜻하며, 정지선까지의 거리 0으로 해석하지 않는다.
-
-    Attributes:
-
-        [데이터 보관]
-        data:    패딩 없는 깊이 영상 바이트
-        width:   RGB 영상과 대응하는 가로 픽셀 수
-        height:  RGB 영상과 대응하는 세로 픽셀 수
-
-        [깊이 해석]
-        scale_m: 원시 깊이값 한 단위의 미터 환산값
+    각 값은 리틀 엔디언 uint16이며 행 사이에 패딩이 없다. 원시값에 scale_m을
+    곱하면 카메라 광축 방향의 깊이(m)를 얻는다. 원시값 0은 측정 불가를 뜻한다.
     """
 
     data: bytes
@@ -69,20 +59,10 @@ class DepthImage:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class CameraFrame:
-    """같은 촬영 묶음의 RGB 영상과 RGB 좌표에 정렬한 depth 영상이다.
+    """같은 촬영 묶음의 RGB 영상과 깊이 영상을 한 프레임으로 다룬다.
 
-    카메라 어댑터가 시각 대응과 공간 정렬을 완료한 뒤 생성한다.
-    meta는 촬영 묶음의 공통 시각·식별정보이며 calibration_id로 보정정보를 참조한다.
-    버퍼는 RGB와 depth를 한 단위로 보관·전달·해제한다.
-
-    Attributes:
-
-        [촬영 정보]
-        meta:  촬영 시각·프레임 ID·보정정보 참조
-
-        [영상 데이터]
-        rgb:   정지선·신호등 인식에 사용할 RGB 영상
-        depth: RGB 영상의 픽셀과 대응하는 깊이 영상
+    두 영상은 크기가 같고 같은 좌표의 픽셀이 서로 대응해야 한다.
+    meta에 공통 촬영 시각과 프레임 ID를 담고 calibration_id에 보정 정보를 지정한다.
     """
 
     meta: ObservationMeta

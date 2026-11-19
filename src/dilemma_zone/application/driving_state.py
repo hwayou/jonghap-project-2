@@ -1,4 +1,4 @@
-"""앱의 불변 주행상태와 딜레마존 결정, 현재 판정의 유효성 확인."""
+"""관측·판정·전달 결과를 담는 주행상태."""
 
 from dataclasses import dataclass, field
 
@@ -43,28 +43,7 @@ class PerceptionState:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DilemmaZoneDecision:
-    """정지·통과 조건과 알림·복구 정책을 종합한 딜레마존 결정이다.
-
-    Attributes:
-
-        [판정 대상]
-        observation_version: 판정에 사용한 관측 버전
-        context:             진행 방향 및 판정 대상 정보
-        yellow_event_id:     판정 대상 황색 신호 사건 ID
-
-        [판정 결과]
-        judgement:           정지·통과 가능 조합 및 판단불가·범위 밖 분류
-        notification:        판정 결과에 따른 요구 알림 상태
-
-        [유효기간]
-        decided_at:          결정 시각
-        valid_until:         판정 유효기간의 종료 시각
-
-        [판정 근거]
-        issues:              입력·계산·복구 규칙의 실패 사유
-        request:             외부 판정 알고리즘에 전달한 입력
-        result:              외부 판정 알고리즘의 반환 결과
-    """
+    """특정 관측 버전과 황색 신호 사건에 대한 판정, 요구 알림, 판정 근거를 담는다."""
 
     observation_version: int
     context: DrivingContext | None
@@ -80,25 +59,9 @@ class DilemmaZoneDecision:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DrivingState:
-    """관측·판정·전달 결과를 담은 불변 주행상태 스냅샷이다.
+    """한 세션의 관측·판정·전달 결과를 담은 불변 스냅샷이다.
 
-    Attributes:
-
-        [식별·버전]
-        session_id:            주행 세션 ID
-        version:               전체 상태 버전
-        observation_version:   판정에 사용하는 관측 버전
-        decision_version:      판정 결과 반영 버전
-
-        [관측·판정]
-        hardware:              속도·최신 IMU 및 수집 상태
-        perception:            모델 관측 및 추론 처리 상태
-        decision:              마지막으로 반영한 딜레마존 결정
-
-        [처리 기록]
-        notification_delivery: 마지막 알림 전달 결과
-        output_delivery:       마지막 상태 출력 결과
-        recording_issue:       최근 기록 처리의 실패 사유
+    decision은 마지막으로 저장한 판정이다. 지금도 유효한지는 current_decision()으로 확인한다.
     """
 
     session_id: str
@@ -124,6 +87,10 @@ class DrivingState:
         )
 
     def current_decision(self, now: TimePoint) -> DilemmaZoneDecision | None:
+        """관측 버전과 시계가 일치하고 now가 판정 시각부터 만료 시각 사이면 판정을 반환한다.
+
+        시작과 끝 시각을 모두 포함한다. 판정이 없거나 조건을 벗어나면 None을 반환한다.
+        """
         decision = self.decision
         if (
             decision is not None

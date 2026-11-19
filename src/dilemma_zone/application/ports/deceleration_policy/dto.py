@@ -6,10 +6,10 @@ from math import isfinite
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DecelerationPolicy:
-    """제동 계산의 양수 감속도 가정과 근거. 현재 IMU 가속도 관측과 구분한다.
+    """제동 계산에 가정한 감속도(m/s²)와 그 근거를 담는다.
 
-    applicability는 제공자가 명시한 적용 조건이며 노면 상태의 측정 결과가 아니다.
-    값·출처·적용 조건을 변경한 제공자는 새 정책 버전을 사용해야 한다.
+    감속도는 유한한 양수이며 applicability는 제공자가 정한 적용 조건이다.
+    감속도·출처·적용 조건 중 하나라도 바꾸면 새 버전을 부여한다.
     """
 
     version: str

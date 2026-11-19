@@ -1,4 +1,4 @@
-"""Bounded shared inputs with one completion boundary per model."""
+"""한 세션의 카메라 프레임과 IMU 표본을 모델 간에 공유하는 버퍼."""
 
 from collections import deque
 from dataclasses import dataclass
@@ -25,44 +25,13 @@ class BufferSnapshot:
 
 
 class InferenceInputBuffer:
-    """RGB·depth 묶음과 IMU를 보관하고 추론 입력 구성 및 사용 완료를 관리한다.
+    """모델이 같은 프레임과 IMU 표본을 사용하도록 입력을 보관한다.
 
-    용량 한도에 도달하면 새 입력을 거절하며, 모델이 사용 중인 프레임은 유지한다.
-    용량과 IMU 조회 구간은 생성 시 주입하며, 내장 실차 기준값은 없다.
-    모델은 입력 사용을 마친 뒤 complete()로 완료를 알려야 한다.
-    IMU 스트림이 이미 프레임 시각을 지났고 대응 표본이 없는 미사용 프레임은
-    더 이상 복구할 수 없으므로 폐기 사유와 함께 모든 모델의 해제 경계에 반영한다.
+    1. append()로 한 세션의 프레임과 IMU 표본을 추가한다.
+    2. acquire()로 모델에 전달할 입력을 하나 확보한다.
+    3. 각 모델의 호출이 끝나면 성공 여부와 관계없이 complete()로 사용 종료를 알린다.
 
-    Attributes:
-
-        [입력 식별]
-        session_id:      입력이 속한 세션 ID
-        clock_id:        입력 시각 비교에 사용하는 공통 시계 ID
-        model_ids:       입력을 공유하는 모델 ID 목록
-
-        [버퍼 설정]
-        max_frames:      영상 프레임 보관 한도
-        max_imu_samples: IMU 표본 보관 한도
-        max_in_flight:   동시 처리 입력 수 한도
-        imu_window_ns:   프레임 시각 이전 IMU 조회 구간(ns)
-
-        [데이터 보관]
-        _frames:         입력 순번별 RGB·depth 프레임 묶음
-        _imu:            시간순 IMU 표본
-
-        [처리 추적]
-        _active:         처리 중인 입력별 사용 미완료 모델 ID 집합
-        _started:        추론을 시작했거나 폐기로 처리한 입력 순번 집합
-        _done:           모델별 완료 경계 이후의 사용 종료·폐기된 입력 순번 집합
-        _released:       모델별 연속 사용 완료 경계
-        _next_sequence:  다음 프레임에 부여할 입력 순번
-
-        [중복·순서 검사]
-        _last_frame:     마지막으로 수용한 프레임의 메타데이터
-        _last_imu:       마지막으로 수용한 IMU 표본의 메타데이터
-
-        [동시 접근 제어]
-        _lock:           입력 보관·확보·완료 처리 잠금
+    버퍼는 모든 모델이 사용을 마쳤거나 폐기한 프레임을 순번대로 해제한다.
     """
 
     def __init__(
@@ -137,7 +106,7 @@ class InferenceInputBuffer:
             self._imu.popleft()
 
     def _finish_for_model(self, model_id: str, sequence: int) -> None:
-        """모델의 사용 종료 또는 사용 전 폐기를 연속 해제 경계에 반영한다."""
+        """앞선 순번이 모두 끝난 곳까지만 이 모델의 완료 순번을 높인다."""
         self._done[model_id].add(sequence)
         boundary = self._released[model_id]
         while boundary + 1 in self._done[model_id]:
@@ -154,7 +123,7 @@ class InferenceInputBuffer:
         self._trim_imu()
 
     def _discard_frames_without_imu(self, issues: list[Issue]) -> None:
-        """순서대로 수용한 IMU 시각을 근거로 복구 불가능한 미사용 입력만 폐기한다."""
+        """IMU 시각이 프레임 시각을 지나면 대응 표본이 없는 미사용 프레임을 폐기한다."""
         if self._last_imu is None:
             return
         latest_ns = self._at(self._last_imu).ns
@@ -183,6 +152,17 @@ class InferenceInputBuffer:
         self._release_frames()
 
     def append(self, inputs: SensorInputs, now: TimePoint) -> tuple[Issue, ...]:
+        """센서 입력을 건별로 저장하고 거절·폐기 사유를 반환한다.
+
+        1. 프레임의 세션과 시각을 확인한 뒤 남은 공간에 저장한다.
+        2. 보관한 프레임에 필요한 IMU 표본을 남기고 새 표본을 추가한다.
+           IMU 공간이 차면 새 표본을 거절한다. 보관 중인 프레임이 없으면
+           가장 오래된 표본을 새 표본으로 교체한다.
+        3. 대응하는 IMU 표본이 더는 도착할 수 없는 미사용 프레임을 폐기한다.
+
+        프레임과 IMU 각각에서 직전에 받은 유효 입력과 ID가 같으면 건너뛴다.
+        한 건을 거절해도 나머지 입력은 계속 처리한다.
+        """
         issues: list[Issue] = []
         with self._lock:
             for frame in inputs.frames:
@@ -222,6 +202,12 @@ class InferenceInputBuffer:
             return self._imu[-1] if self._imu else None
 
     def acquire(self) -> ModelInput | None:
+        """아직 사용하지 않은 첫 프레임과 해당 촬영 구간의 IMU 표본을 반환한다.
+
+        IMU 구간은 촬영 시각에서 imu_window_ns를 뺀 시점부터 촬영 시각까지이며
+        양 끝을 포함한다. 해당 프레임이나 표본이 없거나 동시 처리 한도에 도달하면
+        None을 반환한다.
+        """
         with self._lock:
             if len(self._active) >= self.max_in_flight:
                 return None
@@ -242,6 +228,10 @@ class InferenceInputBuffer:
             return None
 
     def complete(self, model_id: str, sequence: int) -> None:
+        """지정한 모델이 해당 순번의 입력 사용을 마쳤다고 기록한다.
+
+        등록되지 않은 모델, 사용 중이 아닌 순번, 중복 완료 요청은 ValueError로 알린다.
+        """
         with self._lock:
             if model_id not in self._released:
                 raise ValueError("unknown model ID")

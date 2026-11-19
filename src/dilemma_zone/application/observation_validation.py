@@ -1,4 +1,4 @@
-"""판정에 사용할 관측의 시각·출처·값을 검증하는 앱 내부 로직."""
+"""판정에 사용할 관측의 세션·시각·값을 검증한다."""
 
 from math import isfinite
 from typing import TypeVar
@@ -11,13 +11,7 @@ T = TypeVar("T")
 
 
 class ObservationValidator:
-    """판정에 사용할 관측의 세션·시각·값을 검증한다.
-
-    Attributes:
-
-        [정책·설정]
-        policy: 관측 유효성 검증 기준
-    """
+    """주어진 정책에 따라 판정에 사용할 관측을 검증한다."""
 
     def __init__(self, policy: ValidationPolicy) -> None:
         self.policy = policy
@@ -33,6 +27,11 @@ class ObservationValidator:
         *,
         required: bool = True,
     ) -> T | None:
+        """유효한 관측값을 반환하고 측정 시각을 times에 추가한다.
+
+        관측이 없거나 유효하지 않으면 None을 반환한다. 필수 관측인 경우에만
+        issues에 실패 사유를 추가한다.
+        """
         errors: list[Issue] = []
         at: TimePoint | None = None
         if observation is None:
@@ -81,6 +80,11 @@ class ObservationValidator:
         required: bool = True,
         signed: bool = False,
     ) -> float | None:
+        """유효한 수치와 측정 시각만 채택한다. 음수는 signed=True일 때만 허용한다.
+
+        유한한 수만 허용하며 bool은 제외한다. 검증에 실패하면 None을 반환하고
+        필수 관측인 경우에만 issues에 사유를 남긴다.
+        """
         scalar_times: list[TimePoint] = []
         value = self.read(
             name, observation, state, now, issues, scalar_times, required=required

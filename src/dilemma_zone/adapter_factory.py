@@ -1,4 +1,4 @@
-"""Select concrete adapters at startup; application services receive only ports."""
+"""시작 설정에 따라 각 포트의 어댑터를 선택한다."""
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -39,27 +39,9 @@ from .settings import Settings
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class AdapterBindings:
-    """앱 조립에 필요한 아웃바운드 포트 구현체를 묶는다.
+    """한 세션의 유스케이스가 사용할 어댑터를 역할별로 묶는다.
 
-    Attributes:
-
-        [데이터 조회]
-        clock:        앱의 현재 시각
-        camera:       카메라 프레임 리더
-        imu:          IMU 리더
-        speed:        자차 현재 속도 리더
-
-        [추론·판정 실행]
-        models:       모델 ID별 추론 실행기
-        algorithm:    정지·통과 조건 판정기
-        deceleration_policy: 판정에 적용할 제동 감속도 정책 제공자
-
-        [알림·출력]
-        notification: 알림 전달기
-        output:       주행상태 출력기
-
-        [처리 기록]
-        evidence:     결과 및 실패 로그 기록기
+    models의 키는 버퍼에 등록하고 추론 결과에서 확인할 모델 ID다.
     """
 
     clock: ClockPort
@@ -83,12 +65,13 @@ def _select[T](role: str, name: str, factories: Mapping[str, Callable[[], T]]) -
 
 
 def build_adapters(settings: Settings) -> AdapterBindings:
+    """설정에서 지정한 어댑터를 생성한다. 지원하지 않는 이름이면 ValueError를 일으킨다."""
     selected = settings.adapters
     clock: ClockPort = _select(
         "clock", selected.clock, {"manual": lambda: ManualClock(settings.clock)}
     )
 
-    # Lazy fixtures are shared only by the adapters that need them.
+    # 속도 어댑터와 두 시험용 모델이 같은 주행 상황을 읽도록 한다.
     @cache
     def source() -> ReplayObservations:
         return ReplayObservations(

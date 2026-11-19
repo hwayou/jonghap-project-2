@@ -17,6 +17,12 @@ from dilemma_zone.application.ports.imu.dto import ImuSample
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ModelInput:
+    """모든 모델에 공통으로 전달할 카메라 프레임 하나와 IMU 표본을 묶는다.
+
+    sequence는 버퍼가 1부터 매기는 입력 순번이다. imu_samples에는 프레임 촬영
+    시각을 끝으로 하는 조회 구간에서 얻은 표본이 하나 이상 들어간다.
+    """
+
     sequence: int
     frame: CameraFrame
     imu_samples: tuple[ImuSample, ...]
@@ -24,7 +30,11 @@ class ModelInput:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class PerceptionObservations:
-    """Provisional projection into the existing decision contract, not raw detections."""
+    """모델이 제공한 주행 맥락, 신호, 황색 지속 시간, 차량 움직임을 묶는다.
+
+    각 모델은 자신이 제공하는 항목만 채운다. 같은 항목에 서로 다른 관측이
+    들어오면 추론 서비스가 충돌 사유를 기록하고 해당 항목을 비운다.
+    """
 
     direction: Observation[DrivingContext] | None = None
     signal: Observation[SignalState] | None = None
@@ -34,6 +44,12 @@ class PerceptionObservations:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ModelResult:
+    """어떤 모델이 어떤 프레임을 처리했는지 기록한다.
+
+    input_sequence는 요청의 입력 순번, frame_id는 프레임의 record_id와 같아야
+    한다. input_at에는 프레임의 aligned_at을 쓰고, 없으면 source_at을 쓴다.
+    """
+
     model_id: str
     model_version: str
     input_sequence: int

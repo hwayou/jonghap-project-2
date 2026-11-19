@@ -408,7 +408,7 @@ class ApplicationTests(unittest.TestCase):
     def test_all_four_conditions_pass_through_external_port_and_internal_policy(
         self,
     ) -> None:
-        """DZ-AT-01~04: 계산 결과와 알림 표를 구분해 검증한다."""
+        """정지·통과 조건의 네 가지 조합에서 판정과 알림이 각각 정책에 맞는지 확인한다(DZ-AT-01~04)."""
         self.collect()
         for stop, go, expected, intent in (
             (True, False, Judgement.STOP_ONLY, NotificationIntent.WARNING),
@@ -524,7 +524,7 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(self.algorithm.calls[-1].acceleration_mps2, 0.0)
 
     def test_wrong_vehicle_signal_is_excluded(self) -> None:
-        """DZ-AT-05."""
+        """다른 진입로의 신호를 받으면 계산을 건너뛰고 판단불가 사유를 남긴다(DZ-AT-05)."""
         observation = present(self.sources.current.signal)
         signal = replace(
             present(observation.value), approach_id="other-vehicle-approach"
@@ -537,7 +537,7 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(self.algorithm.calls, [])
 
     def test_unknown_direction_is_not_assumed_straight(self) -> None:
-        """DZ-AT-06."""
+        """진행 방향을 알 수 없으면 계산을 건너뛰고 판단불가로 처리한다(DZ-AT-06)."""
         direction = present(self.sources.current.direction)
         self.sources.current = replace(
             self.sources.current,
@@ -551,7 +551,7 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(self.algorithm.calls, [])
 
     def test_missing_distance_provides_reason(self) -> None:
-        """DZ-AT-07."""
+        """정지선까지의 거리가 없으면 누락 사유를 남기고 판단불가 알림을 보낸다(DZ-AT-07)."""
         self.sources.current = replace(
             self.sources.current,
             motion=replace(self.sources.current.motion, distance=None),
@@ -565,7 +565,7 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(self.algorithm.calls, [])
 
     def test_expiration_and_skew_boundaries(self) -> None:
-        """DZ-AT-08: 유효기간 경계는 포함, 초과는 제외한다."""
+        """관측은 만료 시각까지 유효하며 1나노초 뒤에는 만료된다(DZ-AT-08)."""
         self.collect()
         self.clock.advance(self.validation.max_age_ns)
         self.assertEqual(
@@ -655,7 +655,7 @@ class ApplicationTests(unittest.TestCase):
         self.assertIsNone(self.store.snapshot().observations.speed)
 
     def test_repeated_observations_do_not_repeat_successful_warning(self) -> None:
-        """DZ-AT-09."""
+        """같은 관측으로 다시 판정해도 직전에 전달한 경고를 반복하지 않는다(DZ-AT-09)."""
 
         class NoNewInputs:
             def read_frames(self) -> tuple[CameraFrame, ...]:
@@ -701,7 +701,7 @@ class ApplicationTests(unittest.TestCase):
         )
 
     def test_recovery_within_injected_window(self) -> None:
-        """DZ-AT-10."""
+        """복구 기한의 마지막 시각에 누락된 관측이 돌아오면 판정을 재개한다(DZ-AT-10)."""
         original = self.sources.current
         self.sources.current = replace(
             original, motion=replace(original.motion, distance=None)
@@ -723,7 +723,7 @@ class ApplicationTests(unittest.TestCase):
         self.assertIn("recovery_window_exceeded", self.codes())
 
     def test_new_approach_invalidates_previous_decision(self) -> None:
-        """DZ-AT-11."""
+        """진입로가 바뀌면 이전 판정은 효력을 잃고 판단불가 알림을 보낸다(DZ-AT-11)."""
         self.decide()
         self.notifier.deliver()
         direction = present(self.sources.current.direction)
