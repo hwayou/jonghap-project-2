@@ -1,5 +1,8 @@
 """런타임이 수집·추론·판정·알림·출력을 요청하는 포트."""
 
+from collections.abc import Callable
+from concurrent.futures import Future
+from contextlib import AbstractContextManager
 from typing import Protocol
 
 from dilemma_zone.application.driving_state import DrivingState
@@ -25,6 +28,12 @@ class InferModelsPort(Protocol):
     """
 
     def infer(self) -> DrivingState: ...
+
+    def open_workers(
+        self, after_inference: Callable[[], None] | None = None
+    ) -> AbstractContextManager[Callable[[], Future[DrivingState]]]:
+        """모델마다 전용 워커를 열고, 공유 입력 하나를 제출하는 함수를 제공한다."""
+        ...
 
 
 class EstimateVideoSpeedPort(Protocol):

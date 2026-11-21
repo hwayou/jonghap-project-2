@@ -3,10 +3,10 @@ from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event
+from threading import Barrier, Event, get_ident
 from unittest.mock import patch
 
-from simulation_fixtures import ManualClock, MemoryOutput
+from simulation_fixtures import InjectedModel, ManualClock, MemoryOutput
 
 from dilemma_zone.adapter_factory import build_adapters
 from dilemma_zone.adapter_plugins import AdapterContext, load_adapter_factory
@@ -214,3 +214,36 @@ class SpeedEstimationTests(unittest.TestCase):
         last_speed = adapters.output.requests[-1].snapshot.observations.speed
         assert last_speed is not None
         self.assertEqual(last_speed.value, 0.0)
+
+    def test_all_three_models_have_separate_workers(self) -> None:
+        for sync in (False, True):
+            with self.subTest(sync=sync):
+                self._assert_three_workers(sync)
+
+    def _assert_three_workers(self, sync: bool) -> None:
+        adapters = build_adapters(self.video, resources=self.resources)
+        estimator = adapters.speed
+        assert isinstance(estimator, ExampleEstimator)
+        estimator.window = SpeedWindowSpec(radius=0, period_ns=1)
+        ready = Barrier(3)
+        threads: set[int] = set()
+
+        def meet() -> None:
+            ready.wait(3)
+            threads.add(get_ident())
+
+        def estimate(request: SpeedEstimationInput) -> Observation[float]:
+            meet()
+            return ExampleEstimator.estimate_speed(estimator, request)
+
+        for model in adapters.models.values():
+            assert isinstance(model, InjectedModel)
+            model.on_infer = lambda _: meet()
+
+        class Sink:
+            def write_frame(self, sequence: int, frame: CameraFrame) -> None:
+                pass
+
+        with patch.object(estimator, "estimate_speed", side_effect=estimate):
+            run_frames(adapters, self.video, Sink(), frame_count=1, fps=30, sync=sync)
+        self.assertEqual(len(threads), 3)

@@ -26,7 +26,7 @@ Linux와 Python 3.12 이상이 필요합니다. 저장소 최상위 디렉터리
 
 ### 프레임과 판정 결과 확인하기
 
-기본 모드에서는 영상 출력과 분석이 각각 최신 프레임을 가져갑니다. 분석하는 동안 다음 프레임이 들어오면 일부 프레임을 건너뛸 수 있습니다. 프레임 한 장을 분석할 때마다 그 영상을 출력하려면 `--sync`를 사용합니다.
+기본 영상 추정 모드에서는 원본 영상 출력, 신호등 검출, 정지선 검출, 속도 추정이 각각 별도 워커에서 실행됩니다. 검출에 동시에 투입하는 프레임 수는 `[buffer].max_in_flight`로 제한합니다. 한도에 도달하면 원본 출력은 계속하고, 자리가 생길 때 최신 캡처를 검출에 투입합니다. 분석하는 동안 다음 프레임이 들어오면 일부 프레임을 건너뛸 수 있습니다. 프레임 한 장을 분석할 때마다 그 영상을 출력하려면 `--sync`를 사용합니다.
 
 ```bash
 ./run --frames 12 --sync --snapshots board-frames > states.jsonl 2> frames.jsonl
@@ -81,7 +81,7 @@ flowchart LR
 | 단계 | 하는 일 |
 | --- | --- |
 | [UC-01A 센서 입력 수집](src/dilemma_zone/application/use_cases/collect_hardware.py) | 영상과 IMU 표본을 버퍼에 보관하고 속도와 최신 IMU 관측값을 갱신합니다. |
-| [UC-01B 모델 추론](src/dilemma_zone/application/use_cases/infer_models.py) | 같은 입력으로 두 모델을 차례로 실행하고, 입력과 일치하는 결과를 모아 기록합니다. |
+| [UC-01B 모델 추론](src/dilemma_zone/application/use_cases/infer_models.py) | 신호등과 정지선 전용 워커에 같은 입력을 전달합니다. 두 결과와 실패 사유를 프레임별로 모아서 입력 순서대로 기록합니다. |
 | [UC-02 딜레마존 판정](src/dilemma_zone/application/use_cases/decide_dilemma_zone.py) | 관측값과 판정 구간을 확인하고 정지·통과 조건을 계산합니다. [알림 정책](src/dilemma_zone/domain/notification_policy.py)에 따라 경고·해제·판단불가 중 어떤 알림을 보낼지 정합니다. |
 | [UC-03 알림 전달](src/dilemma_zone/application/use_cases/deliver_notification.py) | 현재 판정과 이전 전달 결과를 확인해 필요한 알림을 보내고 성공 여부를 기록합니다. |
 | [UC-04 주행 상태 출력](src/dilemma_zone/application/use_cases/output_driving_state.py) | 현재 주행 상태를 출력하고 처리 결과를 기록합니다. |

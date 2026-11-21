@@ -1,12 +1,14 @@
 """캡처 프레임을 출력 작업자와 앱 코어에 전달하는 실행부."""
 
+from collections import deque
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from threading import Condition, Event
 from time import monotonic
 from typing import Protocol
 
 from dilemma_zone.adapter_factory import AdapterBindings
+from dilemma_zone.application.driving_state import DrivingState
 from dilemma_zone.application.ports.camera.dto import CameraFrame
 from dilemma_zone.application.ports.camera.port import ReadCameraFramesPort
 from dilemma_zone.bootstrap import build_application
@@ -82,22 +84,23 @@ def run_frames(
     speed = app.runtime.speed_estimation
     stop = Event()
 
-    def analyze(_sequence: int, frame: CameraFrame) -> None:
-        app.runtime.collector.collect((frame,))
-        app.runtime.analyze_collected()
-
     if sync:
+        with app.runtime.open_sync_analysis() as analyze:
 
-        def analyze_and_output(sequence: int, frame: CameraFrame) -> None:
-            if speed is not None:
-                speed.offer(frame)
-                speed.estimate_latest()
-            analyze(sequence, frame)
-            sink.write_frame(sequence, frame)
+            def analyze_and_output(sequence: int, frame: CameraFrame) -> None:
+                if speed is not None:
+                    speed.offer(frame)
+                app.runtime.collector.collect((frame,))
+                analyze()
+                sink.write_frame(sequence, frame)
 
-        return _capture(
-            adapters.camera, analyze_and_output, stop, frame_count=frame_count, fps=fps
-        )
+            return _capture(
+                adapters.camera,
+                analyze_and_output,
+                stop,
+                frame_count=frame_count,
+                fps=fps,
+            )
 
     latest = _LatestFrame()
 
@@ -106,10 +109,15 @@ def run_frames(
             speed.offer(frame)
         latest.publish(sequence, frame)
 
-    def consume(handle: Callable[[int, CameraFrame], None]) -> None:
+    def consume(
+        handle: Callable[[int, CameraFrame], None],
+        before_read: Callable[[], None] | None = None,
+    ) -> None:
         sequence = 0
         try:
             while not stop.is_set():
+                if before_read is not None:
+                    before_read()
                 item = latest.after(sequence)
                 if item is None or stop.is_set():
                     return
@@ -120,19 +128,37 @@ def run_frames(
             latest.finish()
             raise
 
+    def run_detection() -> None:
+        pending: deque[Future[DrivingState]] = deque()
+        with app.runtime.inferencer.open_workers(
+            app.runtime.decide_and_output
+        ) as submit_frame:
+
+            def wait_for_slot() -> None:
+                if len(pending) >= settings.buffer.max_in_flight:
+                    pending.popleft().result()
+
+            def dispatch(_sequence: int, frame: CameraFrame) -> None:
+                app.runtime.collector.collect((frame,))
+                pending.append(submit_frame())
+
+            consume(dispatch, wait_for_slot)
+            for result in pending:
+                result.result()
+
     with ThreadPoolExecutor(
         max_workers=3 if speed else 2, thread_name_prefix="driving"
     ) as workers:
-        inference = workers.submit(consume, analyze)
+        inference = workers.submit(run_detection)
         output = workers.submit(consume, sink.write_frame)
-        speed_worker = None
+        speed_task = None
         if speed is not None:
 
             def estimate(_sequence: int, _frame: CameraFrame) -> None:
                 if speed.estimate_latest():
                     app.runtime.decide_and_output()
 
-            speed_worker = workers.submit(consume, estimate)
+            speed_task = workers.submit(consume, estimate)
         try:
             count = _capture(
                 adapters.camera, publish, stop, frame_count=frame_count, fps=fps
@@ -144,6 +170,6 @@ def run_frames(
             latest.finish()
         output.result()
         inference.result()
-        if speed_worker is not None:
-            speed_worker.result()
+        if speed_task is not None:
+            speed_task.result()
     return count
