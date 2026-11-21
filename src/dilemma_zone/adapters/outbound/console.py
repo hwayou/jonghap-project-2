@@ -39,6 +39,19 @@ class ConsoleOutput:
                     if decision is not None
                     else None,
                     "delivered": receipt.success if receipt is not None else False,
+                    "models": [
+                        {
+                            "model_id": model.model_id,
+                            "version": model.model_version,
+                            "frame_id": model.frame_id,
+                            "input_at_ns": model.input_at.ns,
+                        }
+                        for model in state.perception.results
+                    ],
+                    "inference_issues": [
+                        {"code": issue.code, "detail": issue.detail}
+                        for issue in state.perception.issues
+                    ],
                 }
             )
         )

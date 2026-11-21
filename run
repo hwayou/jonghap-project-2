@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -eu
+repo_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+if [[ -n "${DILEMMA_PYTHON:-}" ]]; then
+  python_bin=$DILEMMA_PYTHON
+elif [[ -x "$repo_dir/.venv/bin/python" ]]; then
+  python_bin="$repo_dir/.venv/bin/python"
+else
+  python_bin=python3
+fi
+if ! "$python_bin" -c 'import sys; sys.exit(sys.version_info < (3, 12))'; then
+  printf '%s\n' 'Python 3.12 이상을 설치하거나 DILEMMA_PYTHON으로 지정하세요.' >&2
+  exit 2
+fi
+export PYTHONPATH="$repo_dir/src${PYTHONPATH:+:$PYTHONPATH}"
+exec "$python_bin" -B -u -m dilemma_zone.headless "$@"

@@ -1,0 +1,49 @@
+"""디스플레이 없이 원본 픽셀과 프레임 시각을 검증한다."""
+
+import json
+from pathlib import Path
+from time import monotonic_ns
+from typing import TextIO
+
+from dilemma_zone.application.ports.camera.dto import CameraFrame
+
+
+class FrameProbe:
+    def __init__(self, log: TextIO, snapshots: Path | None = None) -> None:
+        self.log = log
+        self.snapshots = snapshots
+        if snapshots is not None:
+            snapshots.mkdir(parents=True, exist_ok=False)
+
+    def write_frame(self, sequence: int, frame: CameraFrame) -> None:
+        rgb = frame.rgb
+        snapshot = None
+        if self.snapshots is not None:
+            if rgb.encoding != "rgb8":
+                raise ValueError("PPM snapshots require packed rgb8 frames")
+            snapshot = self.snapshots / f"frame-{sequence:06d}.ppm"
+            header = f"P6\n{rgb.width} {rgb.height}\n255\n".encode("ascii")
+            with snapshot.open("xb") as output:
+                output.write(header)
+                output.write(rgb.data)
+
+        captured = frame.meta.aligned_at or frame.meta.source_at
+        print(
+            json.dumps(
+                {
+                    "event": "frame",
+                    "sequence": sequence,
+                    "frame_id": frame.meta.record_id,
+                    "origin": frame.meta.origin,
+                    "clock_id": captured.clock_id,
+                    "captured_at_ns": captured.ns,
+                    "output_monotonic_ns": monotonic_ns(),
+                    "width": rgb.width,
+                    "height": rgb.height,
+                    "encoding": rgb.encoding,
+                    "snapshot": str(snapshot) if snapshot else None,
+                }
+            ),
+            file=self.log,
+            flush=True,
+        )

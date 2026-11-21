@@ -89,12 +89,12 @@ def _number(data: Mapping[str, object], name: str) -> float:
     return float(value)
 
 
-def read_settings(path: Path | None = None) -> Settings:
+def read_settings(path: Path | None = None, *, bundled: str = "default.toml") -> Settings:
     """지정한 TOML 파일을 읽는다. 경로를 생략하면 패키지에 포함된 모의 주행 설정을 사용한다."""
     text = (
         path.read_text(encoding="utf-8")
         if path is not None
-        else files("dilemma_zone").joinpath("default.toml").read_text(encoding="utf-8")
+        else files("dilemma_zone").joinpath(bundled).read_text(encoding="utf-8")
     )
     data: Mapping[str, object] = tomllib.loads(text)
     app = _section(data, "application")

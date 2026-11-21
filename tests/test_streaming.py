@@ -1,0 +1,84 @@
+import unittest
+from dataclasses import replace
+from threading import Event
+
+from dilemma_zone.adapter_factory import build_adapters
+from dilemma_zone.adapters.inbound.streaming import run_frames
+from dilemma_zone.adapters.simulation import InjectedModel
+from dilemma_zone.application.ports.camera.dto import CameraFrame
+from dilemma_zone.application.ports.model_inference.dto import ModelInput
+from dilemma_zone.settings import read_settings
+
+
+class StreamingTests(unittest.TestCase):
+    def setUp(self) -> None:
+        settings = read_settings(bundled="board.toml")
+        self.settings = replace(
+            settings, adapters=replace(settings.adapters, output="memory")
+        )
+        self.adapters = build_adapters(self.settings)
+        model = self.adapters.models["model-1"]
+        assert isinstance(model, InjectedModel)
+        self.model = model
+
+    def test_latest_frame_is_output_while_first_inference_is_blocked(self) -> None:
+        inference_started, output_finished = Event(), Event()
+        displayed: list[int] = []
+        source = self.adapters.camera
+        model = self.model
+
+        def pause_first_inference(model_input: ModelInput) -> None:
+            if model_input.sequence == 1:
+                inference_started.set()
+                if not output_finished.wait(3):
+                    raise TimeoutError("video output waited for inference")
+
+        class GatedCamera:
+            read_count = 0
+
+            def read_frames(self) -> tuple[CameraFrame, ...]:
+                self.read_count += 1
+                if self.read_count == 2 and not inference_started.wait(3):
+                    raise TimeoutError("the first inference did not start")
+                return source.read_frames()
+
+        class Sink:
+            def write_frame(self, sequence: int, frame: CameraFrame) -> None:
+                displayed.append(sequence)
+                if sequence == 6:
+                    if len(model.calls) != 1:
+                        raise AssertionError("the first inference should be blocked")
+                    output_finished.set()
+
+        model.on_infer = pause_first_inference
+        self.assertEqual(
+            run_frames(
+                replace(self.adapters, camera=GatedCamera()),
+                self.settings,
+                Sink(),
+                frame_count=6,
+                fps=120,
+            ),
+            6,
+        )
+        self.assertEqual(displayed[-1], 6)
+        self.assertEqual(
+            [call.frame.meta.record_id for call in model.calls], ["frame-1", "frame-6"]
+        )
+
+    def test_sync_finishes_inference_before_each_ordered_output(self) -> None:
+        displayed: list[tuple[int, str, str]] = []
+        model = self.model
+
+        class Sink:
+            def write_frame(self, sequence: int, frame: CameraFrame) -> None:
+                displayed.append(
+                    (sequence, frame.meta.record_id, model.calls[-1].frame.meta.record_id)
+                )
+
+        run_frames(
+            self.adapters, self.settings, Sink(), frame_count=3, fps=120, sync=True
+        )
+        self.assertEqual(
+            displayed, [(index, f"frame-{index}", f"frame-{index}") for index in range(1, 4)]
+        )

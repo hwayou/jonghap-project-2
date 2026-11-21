@@ -1,0 +1,53 @@
+# 카메라·모델 파일 없이 clone 직후 프레임과 코어를 확인하는 설정이다.
+[application]
+session_id = "board-smoke"
+# false면 IMU 없이 RGB·depth 프레임만으로 추론한다.
+imu_enabled = false
+
+[clock]
+id = "board-monotonic"
+# manual 시계 선택 시 사용하는 시작 시각(나노초).
+ns = 2_000_000_000
+
+[adapters]
+clock = "monotonic"
+camera = "synthetic"
+imu = "synthetic"
+speed = "replay"
+model_1 = "injected"
+model_2 = "injected"
+algorithm = "injected"
+deceleration_policy = "fixed"
+notification = "memory"
+output = "console"
+evidence = "none"
+
+[buffer]
+max_frames = 8
+max_imu_samples = 64
+max_in_flight = 2
+imu_window_ns = 100_000_000
+
+[validation]
+max_age_ns = 5_000_000_000
+max_skew_ns = 500_000_000
+recovery_window_ns = 1_000_000_000
+require_arrival_time = true
+require_acceleration = false
+
+[parameters]
+version = "test-settings-v1"
+source = "synthetic test fixture"
+reaction_time_s = 1.0
+time_margin_s = 0.2
+distance_margin_m = 1.0
+
+[deceleration_policy]
+version = "fhwa-yellow-reference-v1"
+source = "FHWA Traffic Signal Timing Manual (2008), section 5.3.2, 10 ft/s²; https://ops.fhwa.dot.gov/publications/fhwahop08024/chapter5.htm"
+applicability = "Reference assumption for expected yellow-signal response; constant deceleration, no grade or traction adjustment; vehicle and road capability not verified"
+# 제동 계산에 가정한 값으로, 위 자료의 10 ft/s²를 m/s²로 환산했다.
+deceleration_mps2 = 3.048
+
+[delivery]
+# repeat_interval_ns를 생략하면 직전에 성공한 알림과 내용이 같을 때 전달을 건너뛴다.

@@ -88,7 +88,8 @@ class SyntheticCamera(_SyntheticSensor):
                     self._next_meta("frame"), calibration_id="synthetic-camera-v1"
                 ),
                 rgb=RgbImage(
-                    data=b"\x00\x00\x00" * 4,
+                    data=b"\xff\x00\x00\x00\xff\x00\x00\x00\xff"
+                    + bytes((self.sequence % 256, 0, 0)),
                     encoding="rgb8",
                     width=2,
                     height=2,
@@ -118,15 +119,21 @@ class InjectedModel:
     """미리 지정한 관측값을 입력 프레임에 대한 모델 결과로 반환한다."""
 
     def __init__(
-        self, model_id: str, observations: Callable[[], PerceptionObservations]
+        self,
+        model_id: str,
+        observations: Callable[[], PerceptionObservations],
+        *,
+        record_calls: bool = True,
     ) -> None:
         self.model_id = model_id
         self.observations = observations
+        self.record_calls = record_calls
         self.calls: list[ModelInput] = []
         self.on_infer: Callable[[ModelInput], None] | None = None
 
     def infer(self, model_input: ModelInput) -> ModelResult:
-        self.calls.append(model_input)
+        if self.record_calls:
+            self.calls.append(model_input)
         if self.on_infer is not None:
             self.on_infer(model_input)
         return ModelResult(
@@ -141,7 +148,9 @@ class InjectedModel:
         )
 
 
-def injected_models(source: ReplayObservations) -> dict[str, InjectedModel]:
+def injected_models(
+    source: ReplayObservations, *, record_calls: bool = True
+) -> dict[str, InjectedModel]:
     # 시험에서는 두 모델이 각각 신호와 차량 움직임을 맡는다.
     def first() -> PerceptionObservations:
         o = source.current
@@ -153,22 +162,30 @@ def injected_models(source: ReplayObservations) -> dict[str, InjectedModel]:
         return PerceptionObservations(motion=source.current.motion)
 
     return {
-        "model-1": InjectedModel("model-1", first),
-        "model-2": InjectedModel("model-2", second),
+        "model-1": InjectedModel("model-1", first, record_calls=record_calls),
+        "model-2": InjectedModel("model-2", second, record_calls=record_calls),
     }
 
 
 class InjectedConditionCalculator:
     """미리 지정한 정지·통과 가능 여부를 반환해 각 조합의 판정 흐름을 시험한다."""
 
-    def __init__(self, can_stop: bool | None, can_pass: bool | None) -> None:
+    def __init__(
+        self,
+        can_stop: bool | None,
+        can_pass: bool | None,
+        *,
+        record_calls: bool = True,
+    ) -> None:
         self.can_stop = can_stop
         self.can_pass = can_pass
+        self.record_calls = record_calls
         self.calls: list[DilemmaZoneInput] = []
         self.on_calculate: Callable[[DilemmaZoneInput], None] | None = None
 
     def calculate(self, request: DilemmaZoneInput) -> DilemmaZoneResult:
-        self.calls.append(request)
+        if self.record_calls:
+            self.calls.append(request)
         if self.on_calculate is not None:
             self.on_calculate(request)
         return DilemmaZoneResult(
@@ -187,6 +204,11 @@ class InjectedConditionCalculator:
             if self.can_stop is None and self.can_pass is None
             else (),
         )
+
+
+class DiscardEvidence:
+    def record(self, record: EvidenceRecord) -> None:
+        pass
 
 
 class MemoryEvidence:

@@ -24,7 +24,9 @@ from dilemma_zone.application.ports.speed.port import ReadSpeedObservationPort
 from .adapter_plugins import AdapterContext, load_adapter_factory
 from .adapters.outbound.console import ConsoleOutput
 from .adapters.outbound.deceleration import FixedDecelerationPolicyAdapter
+from .adapters.outbound.monotonic_clock import MonotonicClock
 from .adapters.simulation import (
+    DiscardEvidence,
     InjectedConditionCalculator,
     InjectedModel,
     ManualClock,
@@ -68,12 +70,20 @@ def _select[T](role: str, name: str, factories: Mapping[str, Callable[[], T]]) -
 
 
 def build_adapters(
-    settings: Settings, *, resources: ExitStack | None = None
+    settings: Settings,
+    *,
+    resources: ExitStack | None = None,
+    record_simulation_calls: bool = True,
 ) -> AdapterBindings:
     """설정에서 지정한 어댑터를 생성한다. 지원하지 않는 이름이면 ValueError를 일으킨다."""
     selected = settings.adapters
     clock: ClockPort = _select(
-        "clock", selected.clock, {"manual": lambda: ManualClock(settings.clock)}
+        "clock",
+        selected.clock,
+        {
+            "manual": lambda: ManualClock(settings.clock),
+            "monotonic": lambda: MonotonicClock(settings.clock.clock_id),
+        },
     )
 
     def external(role: str, adapter_id: str, model_id: str | None = None) -> object:
@@ -107,7 +117,7 @@ def build_adapters(
 
     @cache
     def models() -> dict[str, InjectedModel]:
-        return injected_models(source())
+        return injected_models(source(), record_calls=record_simulation_calls)
 
     output_factories: Mapping[str, Callable[[], OutputPort]] = {
         "memory": MemoryOutput,
@@ -145,7 +155,9 @@ def build_adapters(
             "algorithm",
             selected.algorithm,
             {
-                "injected": lambda: InjectedConditionCalculator(True, False),
+                "injected": lambda: InjectedConditionCalculator(
+                    True, False, record_calls=record_simulation_calls
+                ),
             },
         ),
         deceleration_policy=_select(
@@ -165,5 +177,9 @@ def build_adapters(
             },
         ),
         output=_select("output", selected.output, output_factories),
-        evidence=_select("evidence", selected.evidence, {"memory": MemoryEvidence}),
+        evidence=_select(
+            "evidence",
+            selected.evidence,
+            {"memory": MemoryEvidence, "none": DiscardEvidence},
+        ),
     )
