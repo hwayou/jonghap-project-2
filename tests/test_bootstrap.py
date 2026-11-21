@@ -46,6 +46,36 @@ class BootstrapTests(unittest.TestCase):
             with patch("dilemma_zone.settings.DEFAULT_CONFIG_PATH", config):
                 self.assertEqual(load_settings([]), read_settings(config))
 
+    def test_evidence_saves_speed_observations_and_identifies_runs(self) -> None:
+        custom = SIMULATION_CONFIG.read_text().replace(
+            'evidence = "simulation_fixtures:build_evidence"',
+            'evidence = "dilemma_zone.adapters.outbound.evidence:JsonlEvidence"',
+        )
+        custom += '\n[adapter_options.evidence]\npath = "logs/observations.jsonl"\n'
+        with TemporaryDirectory() as directory:
+            config = Path(directory) / "config.toml"
+            config.write_text(custom)
+            settings = read_settings(config)
+            for _ in range(2):
+                with ExitStack() as resources, redirect_stdout(io.StringIO()):
+                    adapters = build_adapters(settings, resources=resources)
+                    run_application(build_application(adapters, settings))
+            log_path = config.parent / "logs/observations.jsonl"
+            rows = [json.loads(line) for line in log_path.read_text().splitlines()]
+
+        collected = [row for row in rows if row["operation"] == "collect"]
+        inferred = [row for row in rows if row["operation"] == "infer"]
+        self.assertEqual(
+            [row["hardware"]["speed"]["value"] for row in collected], [10.0, 10.0]
+        )
+        self.assertEqual(
+            [row["run_id"] for row in collected], [row["run_id"] for row in inferred]
+        )
+        self.assertEqual(len({row["run_id"] for row in collected}), 2)
+        self.assertEqual(
+            [row["models"][0]["frame_id"] for row in inferred], ["frame-1", "frame-1"]
+        )
+
     def test_simulation_configuration_builds_and_runs_one_shared_application(self) -> None:
         settings = read_settings(SIMULATION_CONFIG)
         app = build_application(build_adapters(settings, resources=self.resources), settings)

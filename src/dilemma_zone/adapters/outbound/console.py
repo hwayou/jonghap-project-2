@@ -39,6 +39,12 @@ class ConsoleOutput:
                     if decision is not None
                     else None,
                     "delivered": receipt.success if receipt is not None else False,
+                    "recording_issue": {
+                        "code": state.recording_issue.code,
+                        "detail": state.recording_issue.detail,
+                    }
+                    if state.recording_issue is not None
+                    else None,
                     "models": [
                         {
                             "model_id": model.model_id,

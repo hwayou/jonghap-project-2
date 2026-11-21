@@ -114,6 +114,7 @@ mypy src tests
 
 `./run`은 저장소 루트의 [config.toml](config.toml)에서 입력을 선택해 프레임을 최대 60장 캡처합니다. 기본 설정에는 샘플 영상과 두 ONNX 파일이 필요합니다.
 프레임 로그는 표준 오류, 판정과 추론 결과는 표준 출력에 JSON 한 줄씩 기록합니다.
+관측값과 출처, 모델 검출 결과 요약은 `output/evidence/observations.jsonl`에 남깁니다.
 
 ```bash
 ./run --frames 12 --snapshots board-frames > states.jsonl 2> frames.jsonl
