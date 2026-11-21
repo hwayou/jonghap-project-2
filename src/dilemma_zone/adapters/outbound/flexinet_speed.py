@@ -2,9 +2,11 @@
 
 from dataclasses import replace
 from importlib import import_module
+from typing import Any
 
 from dilemma_zone.adapter_plugins import AdapterContext
-from dilemma_zone.application.ports.common.dto import Observation
+from dilemma_zone.application.ports.camera.dto import RgbImage
+from dilemma_zone.application.ports.common.dto import Observation, ObservationMeta
 from dilemma_zone.application.ports.speed.dto import (
     SpeedEstimationInput,
     SpeedWindowSpec,
@@ -27,16 +29,27 @@ class FlexiNetSpeed:
         self._input_name = model_input.name
         self._image = import_module("PIL.Image")
         self._np = import_module("numpy")
+        self._samples: dict[ObservationMeta, Any] = {}
+
+    def _prepare_sample(self, rgb: RgbImage) -> Any:
+        if rgb.encoding != "rgb8":
+            raise ValueError(f"expected rgb8, got {rgb.encoding}")
+        image = self._image.frombytes("RGB", (rgb.width, rgb.height), rgb.data)
+        gray = image.convert("L").resize((64, 64), self._image.Resampling.BILINEAR)
+        return self._np.asarray(gray, dtype=self._np.float32) / 127.5 - 1
 
     def estimate_speed(self, request: SpeedEstimationInput) -> Observation[float]:
+        if len(request.frames) != 2 * self.window.radius + 1:
+            raise ValueError("FlexiNet requires 13 frames")
+        window = {}
         samples = []
         for frame in request.frames:
-            rgb = frame.rgb
-            if rgb.encoding != "rgb8":
-                raise ValueError(f"expected rgb8, got {rgb.encoding}")
-            image = self._image.frombytes("RGB", (rgb.width, rgb.height), rgb.data)
-            gray = image.convert("L").resize((64, 64), self._image.Resampling.BILINEAR)
-            samples.append(self._np.asarray(gray, dtype=self._np.float32) / 127.5 - 1)
+            sample = self._samples.get(frame.meta)
+            if sample is None:
+                sample = self._prepare_sample(frame.rgb)
+            window[frame.meta] = sample
+            samples.append(sample)
+        self._samples = window
         tensor = self._np.stack(samples)[None, :, None]
         (output,) = self._session.run(None, {self._input_name: tensor})
         meta = request.reference_frame.meta
