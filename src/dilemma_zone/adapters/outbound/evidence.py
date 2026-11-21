@@ -76,11 +76,8 @@ class JsonlEvidence:
         }
         if record.operation == "collect":
             payload["hardware"] = asdict(state.hardware)
-        elif (
-            record.operation == "estimate_speed"
-            and state.perception.estimated_speed is not None
-        ):
-            payload["speed"] = asdict(state.perception.estimated_speed)
+        if record.operation in ("collect", "estimate_speed"):
+            payload["speed"] = asdict(state.speed) if state.speed is not None else None
         elif record.operation == "infer":
             payload["observations"] = asdict(state.observations)
             payload["models"] = [

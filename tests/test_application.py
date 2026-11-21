@@ -349,7 +349,7 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(self.algorithm.calls, [])
         self.assertIsNone(state.decision)
         self.assertEqual(state.decision_version, 0)
-        self.assertEqual(state.hardware.speed, self.sources.current.speed)
+        self.assertEqual(state.speed, self.sources.current.speed)
         self.assertEqual(state.perception.results, ())
         self.assertTrue(all(not model.calls for model in self.models.values()))
         state = self.inferencer.infer()

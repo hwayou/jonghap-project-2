@@ -16,7 +16,7 @@ python3 -m venv .venv
 - `frames.jsonl`의 `sequence`와 `frame_id`가 증가하는지 확인합니다. 번호의 간격은 출력 작업자가 건너뛴 캡처를 보여줍니다. `output_monotonic_ns` 간격으로 출력 주기를 봅니다.
 - `states.jsonl`에서 `models`의 모델 버전과 입력 `frame_id`, `inference_issues`를 확인합니다. 기본 모드에서는 출력과 분석이 각 작업자의 최신 프레임으로 진행됩니다. `--sync`를 붙이면 한 프레임의 분석을 마친 뒤 그 프레임을 출력합니다.
 - `board-frames`의 PPM을 PC로 가져와 픽셀을 확인합니다. 실물 카메라에서 타이밍을 측정할 때는 `--snapshots`를 생략해 파일 쓰기의 영향을 줄일 수 있습니다.
-- `output/evidence/observations.jsonl`에서 `collect` 기록의 속도·IMU와 `infer` 기록의 관측값을 확인합니다. 모델 입력 프레임 ID, 신호등 검출 상자, 정지선·횡단보도 마스크의 픽셀 수를 함께 기록합니다. 로그는 실행마다 이어 쓰며 `run_id`로 실행을 구분합니다.
+- `output/evidence/observations.jsonl`에서 `collect`와 `estimate_speed` 기록의 `speed`에서 속력·측정 시각·출처를 확인합니다. 이전 형식의 `collect` 기록에서는 센서 속도가 `hardware.speed`에 있습니다. IMU는 `hardware.latest_imu`, 검출 관측은 `infer` 기록에 있습니다. 모델 입력 프레임 ID, 신호등 검출 상자, 정지선·횡단보도 마스크의 픽셀 수를 함께 기록합니다. 로그는 실행마다 이어 쓰며 `run_id`로 실행을 구분합니다.
 
 관측 로그 경로는 `config.toml`의 `[adapter_options.evidence].path`에 지정합니다. 기록에 실패하면 주행상태 JSON의 `recording_issue`에서 사유를 확인할 수 있습니다.
 

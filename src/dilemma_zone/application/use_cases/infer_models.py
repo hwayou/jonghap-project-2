@@ -140,7 +140,6 @@ class InferModelsService(InferModelsPort):
             observations,
             tuple(results),
             model_input.sequence,
-            inferred_at,
             tuple(issues),
         )
         if not committed:

@@ -168,7 +168,7 @@ class StreamingTests(unittest.TestCase):
         self.assertEqual([s.frame_sequence for s in rendered], [1, 2])
         for state, original in zip(rendered, frames[:2], strict=True):
             self.assertIs(state.latest_frame, original)
-            self.assertIsNotNone(state.hardware.speed)
+            self.assertIsNotNone(state.speed)
             self.assertEqual(
                 {r.frame_id for r in state.frame_results}, {original.meta.record_id}
             )

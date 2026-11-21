@@ -25,21 +25,15 @@ from dilemma_zone.domain.values import Judgement, NotificationIntent
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class HardwareState:
-    speed: Observation[float] | None = None
     latest_imu: ImuSample | None = None
-    version: int = 0
-    updated_at: TimePoint | None = None
     issues: tuple[Issue, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class PerceptionState:
-    estimated_speed: Observation[float] | None = None
     observations: PerceptionObservations = field(default_factory=PerceptionObservations)
     results: tuple[ModelResult, ...] = ()
     input_sequence: int = 0
-    version: int = 0
-    updated_at: TimePoint | None = None
     issues: tuple[Issue, ...] = ()
 
 
@@ -68,6 +62,7 @@ class DrivingState:
 
     session_id: str
     latest_frame: CameraFrame | None = field(default=None, repr=False, compare=False)
+    speed: Observation[float] | None = None
     frame_sequence: int = 0
     version: int = 0
     observation_version: int = 0
@@ -95,7 +90,7 @@ class DrivingState:
     def observations(self) -> DrivingObservations:
         p = self.perception.observations
         return DrivingObservations(
-            speed=self.perception.estimated_speed or self.hardware.speed,
+            speed=self.speed,
             direction=p.direction,
             signal=p.signal,
             timing=p.timing,

@@ -15,7 +15,7 @@ class ConsoleOutput:
             if decision is not None and decision.request is not None
             else None
         )
-        speed = state.observations.speed
+        speed = state.speed
         receipt = state.notification_delivery
         print(
             json.dumps(

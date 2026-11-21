@@ -133,7 +133,7 @@ flowchart LR
 
 `[adapters].deceleration`에서 감속값을 제공할 어댑터를 선택합니다. UC-02는 관측값과 판정 구간을 확인한 뒤 `read_deceleration_value(context)`를 한 번 호출합니다. 조회에 실패하거나 반환값이 잘못되면 `deceleration_policy_failed`를 기록하고 판단불가로 처리합니다. 판정 어댑터(`KinematicConditions`)는 `request.deceleration_policy.deceleration_mps2`로 정지·통과 조건을 계산하고 요청에 쓰인 버전을 `deceleration_policy_version`에 담아 돌려줍니다. 앱은 버전을 대조하고 감속값과 근거를 `decision.request`에 보관해 알림, 출력, 근거 기록에 사용합니다.
 
-수집기는 카메라에서 받은 불변 `CameraFrame`의 참조를 `DrivingState.latest_frame`에 저장하고 `frame_sequence`를 올립니다. View는 `render(state)`에서 이 스냅샷 하나로 원본 영상, 센서 관측, 추론 결과, 판정을 읽습니다. `state.frame_results`는 현재 영상의 프레임 ID와 일치하는 검출 결과를 제공합니다. `hardware`에는 센서 속도와 최신 IMU 관측값을, `perception`에는 영상 속도 추정값과 인식 결과를 담습니다. 두 영역은 따로 갱신하며 판정기는 `observations`로 함께 읽습니다. 새 프레임의 모델 결과, 판정 입력, 모델 실패 상태 중 하나가 바뀌면 관측 버전을 갱신하고 이전 판정을 더 이상 쓰지 않습니다. 원본 영상이나 판정에 쓰지 않는 최신 IMU만 바뀌면 기존 판정은 유효합니다. [주행 상태](src/dilemma_zone/application/driving_state.py) · [상태 저장소](src/dilemma_zone/application/state_store.py)
+수집기는 카메라에서 받은 불변 `CameraFrame`의 참조를 `DrivingState.latest_frame`에 저장하고 `frame_sequence`를 올립니다. View는 `render(state)`에서 이 스냅샷 하나로 원본 영상, 센서 관측, 추론 결과, 판정을 읽습니다. `state.frame_results`는 현재 영상의 프레임 ID와 일치하는 검출 결과를 제공합니다. 센서 속도와 영상 추정 속도는 선택된 공급원이 `state.speed`에 기록합니다. `hardware`에는 최신 IMU 표본과 수집 오류를, `perception`에는 검출 결과와 병합한 관측을 담습니다. 판정기는 `observations`에서 같은 속도 관측과 검출 관측을 함께 읽습니다. 새 프레임의 모델 결과, 판정 입력, 모델 실패 상태 중 하나가 바뀌면 관측 버전을 갱신하고 이전 판정을 더 이상 쓰지 않습니다. 원본 영상이나 판정에 쓰지 않는 최신 IMU만 바뀌면 기존 판정은 유효합니다. [주행 상태](src/dilemma_zone/application/driving_state.py) · [상태 저장소](src/dilemma_zone/application/state_store.py)
 
 외부 장치나 알고리즘을 호출할 때는 상태 잠금을 풉니다. 판정·알림·출력·근거 기록은 각각 실패 사유를 남깁니다. 알림·출력·기록 요청은 주행 상태를 참조하고, `state_version`은 처리에 사용한 전체 주행 상태의 버전을 가리킵니다. [설계 문서](docs/application-design.md)
 

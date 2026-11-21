@@ -66,7 +66,7 @@ class BootstrapTests(unittest.TestCase):
         collected = [row for row in rows if row["operation"] == "collect"]
         inferred = [row for row in rows if row["operation"] == "infer"]
         self.assertEqual(
-            [row["hardware"]["speed"]["value"] for row in collected], [10.0, 10.0]
+            [row["speed"]["value"] for row in collected], [10.0, 10.0]
         )
         self.assertEqual(
             [row["run_id"] for row in collected], [row["run_id"] for row in inferred]
@@ -86,7 +86,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(record["judgement"], "stop_only")
         self.assertTrue(record["delivered"])
         self.assertEqual(len(app.store.snapshot().perception.results), 2)
-        speed = app.store.snapshot().hardware.speed
+        speed = app.store.snapshot().speed
         assert speed is not None
         self.assertEqual(speed.value, 10.0)
         decision = app.store.snapshot().decision

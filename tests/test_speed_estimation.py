@@ -89,7 +89,7 @@ class SpeedEstimationTests(unittest.TestCase):
                     self.assertNotIn("speed", settings.model_paths)
                     self.assertIsInstance(adapters.speed, UnavailableSpeed)
                     self.assertIsNone(app.runtime.speed_estimation)
-                    self.assertIsNone(app.store.snapshot().observations.speed)
+                    self.assertIsNone(app.store.snapshot().speed)
                     model.assert_not_called()
 
     def test_only_speed_allows_an_empty_model_path(self) -> None:
@@ -143,22 +143,29 @@ class SpeedEstimationTests(unittest.TestCase):
             ["frame-1", "frame-3", "frame-4"],
         )
         state = app.store.snapshot()
-        speed = state.observations.speed
+        speed = state.speed
         assert speed is not None
-        self.assertIsNone(state.hardware.speed)
-        self.assertIs(speed, state.perception.estimated_speed)
+        self.assertIs(speed, state.observations.speed)
         self.assertEqual(speed.value, 0.0)
         self.assertEqual(
             speed.meta.source_at, estimator.inputs[0].reference_frame.meta.source_at
         )
         self.assertGreater(speed.meta.received_at.ns, speed.meta.source_at.ns)
         app.runtime.run_once()
-        self.assertIs(app.store.snapshot().observations.speed, speed)
+        self.assertIs(app.store.snapshot().speed, speed)
         self.assertEqual(len(estimator.inputs), 1)
         estimator.fail = True
         adapters.clock.advance(10)
-        app.runtime.run_once()
-        failed = app.store.snapshot().observations.speed
+        before = app.runtime.collect_hardware()
+        worker = app.runtime.speed_estimation
+        assert worker is not None
+        self.assertTrue(worker.estimate_latest())
+        after = app.store.snapshot()
+        self.assertIs(after.hardware, before.hardware)
+        self.assertIs(after.perception, before.perception)
+        self.assertEqual(after.observation_version, before.observation_version + 1)
+        self.assertIsNone(after.current_decision(adapters.clock.now()))
+        failed = after.speed
         assert failed is not None
         self.assertIsNone(failed.value)
         self.assertEqual(failed.issues[0].code, "speed_estimation_failed")

@@ -109,7 +109,7 @@ class EstimateSpeedService:
                     ),
                 )
             now = self.clock.now()
-            state = self.store.publish_estimated_speed(speed, now)
+            state = self.store.publish_speed(speed)
             record_evidence(
                 self.store,
                 self.evidence,

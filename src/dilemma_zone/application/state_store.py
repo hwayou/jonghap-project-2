@@ -8,11 +8,9 @@ from dilemma_zone.application.ports.common.dto import (
     DeliveryReceipt,
     Issue,
     Observation,
-    TimePoint,
 )
 from dilemma_zone.application.ports.evidence.dto import EvidenceRecord
 from dilemma_zone.application.ports.evidence.port import EvidencePort
-from dilemma_zone.application.ports.imu.dto import ImuSample
 from dilemma_zone.application.ports.model_inference.dto import (
     ModelResult,
     PerceptionObservations,
@@ -22,6 +20,7 @@ from .driving_state import (
     DilemmaZoneDecision,
     DrivingState,
     HardwareState,
+    PerceptionState,
 )
 
 
@@ -76,12 +75,11 @@ class DrivingStateStore:
             self._frame_changed.notify_all()
 
     def _publish(self, state: DrivingState) -> DrivingState:
-        """상태 버전을 높이고, 판정용 관측·추론 입력 순번·추론 사유가 바뀌면 관측 버전도 높인다."""
+        """속도 관측이 바뀌거나 새 검출 입력의 처리 결과가 게시되면 판정 입력 버전을 높인다."""
         previous = self._state
         changed = (
-            state.observations != previous.observations
+            state.speed != previous.speed
             or state.perception.input_sequence != previous.perception.input_sequence
-            or state.perception.issues != previous.perception.issues
         )
         self._state = replace(
             state,
@@ -90,30 +88,21 @@ class DrivingStateStore:
         )
         return self._state
 
-    def publish_hardware(
-        self,
-        speed: Observation[float] | None,
-        latest_imu: ImuSample | None,
-        at: TimePoint,
-        issues: tuple[Issue, ...],
-    ) -> DrivingState:
+    def publish_hardware(self, hardware: HardwareState) -> DrivingState:
         with self._lock:
-            s = self._state
-            changed = (speed, latest_imu, issues) != (
-                s.hardware.speed,
-                s.hardware.latest_imu,
-                s.hardware.issues,
-            )
+            return self._publish(replace(self._state, hardware=hardware))
+
+    def publish_speed(
+        self, speed: Observation[float] | None, *, hardware: HardwareState | None = None
+    ) -> DrivingState:
+        """선택된 속도 공급원의 관측을 저장한다. 센서 수집 회차는 IMU·오류도 함께 게시한다."""
+        with self._lock:
+            state = self._state
             return self._publish(
                 replace(
-                    s,
-                    hardware=HardwareState(
-                        speed=speed,
-                        latest_imu=latest_imu,
-                        version=s.hardware.version + int(changed),
-                        updated_at=at,
-                        issues=issues,
-                    ),
+                    state,
+                    speed=speed,
+                    hardware=state.hardware if hardware is None else hardware,
                 )
             )
 
@@ -122,7 +111,6 @@ class DrivingStateStore:
         observations: PerceptionObservations,
         results: tuple[ModelResult, ...],
         input_sequence: int,
-        at: TimePoint,
         issues: tuple[Issue, ...],
     ) -> bool:
         """더 큰 입력 순번의 추론 결과만 저장한다. 저장하면 True, 같은 순번이나 이전 순번이면 False를 반환한다."""
@@ -133,31 +121,15 @@ class DrivingStateStore:
             self._publish(
                 replace(
                     s,
-                    perception=replace(
-                        s.perception,
+                    perception=PerceptionState(
                         observations=observations,
                         results=results,
                         input_sequence=input_sequence,
-                        version=s.perception.version + 1,
-                        updated_at=at,
                         issues=issues,
                     ),
                 )
             )
             return True
-
-    def publish_estimated_speed(
-        self, speed: Observation[float], at: TimePoint
-    ) -> DrivingState:
-        with self._lock:
-            state = self._state
-            perception = replace(
-                state.perception,
-                estimated_speed=speed,
-                version=state.perception.version + 1,
-                updated_at=at,
-            )
-            return self._publish(replace(state, perception=perception))
 
     def publish_decision(self, decision: DilemmaZoneDecision) -> bool:
         """판정을 저장하면 True를 반환한다.

@@ -442,7 +442,7 @@ class InputPipelineTests(unittest.TestCase):
         previous = self.store.snapshot()
         state = self.collector.collect()
         self.assertIs(state.perception, previous.perception)
-        self.assertEqual(state.hardware.speed, self.sources.current.speed)
+        self.assertEqual(state.speed, self.sources.current.speed)
         self.assertIsNotNone(state.hardware.latest_imu)
         self.assertTrue(all(not m.calls for m in self.models.values()))
         self.assertEqual(self.buffer.snapshot().frame_sequences, (1,))
@@ -455,7 +455,7 @@ class InputPipelineTests(unittest.TestCase):
         self.collector.camera_reader = FailingCamera()
         state = self.collector.collect()
         self.assertIsNotNone(state.hardware.latest_imu)
-        self.assertEqual(state.hardware.speed, self.sources.current.speed)
+        self.assertEqual(state.speed, self.sources.current.speed)
         self.assertEqual(self.buffer.snapshot().frame_sequences, ())
         self.assertTrue(
             any(
@@ -477,7 +477,7 @@ class InputPipelineTests(unittest.TestCase):
         self.inferencer.infer()
         self.assertEqual(self.buffer.snapshot().frame_sequences, ())
         self.assertIsNotNone(state.hardware.latest_imu)
-        self.assertEqual(state.hardware.speed, self.sources.current.speed)
+        self.assertEqual(state.speed, self.sources.current.speed)
         self.assertTrue(all(not model.calls for model in self.models.values()))
         self.assertTrue(
             any(
@@ -494,7 +494,7 @@ class InputPipelineTests(unittest.TestCase):
         self.collector.imu_reader = FailingImu()
         state = self.collector.collect()
         self.assertIsNone(state.hardware.latest_imu)
-        self.assertEqual(state.hardware.speed, self.sources.current.speed)
+        self.assertEqual(state.speed, self.sources.current.speed)
         self.assertEqual(self.buffer.snapshot().frame_sequences, (1,))
         self.assertTrue(
             any(
@@ -639,7 +639,7 @@ class InputPipelineTests(unittest.TestCase):
         self.clock.advance(1)
         after = self.collector.collect()
         self.assertIs(after.perception, before.perception)
-        self.assertGreater(after.hardware.version, before.hardware.version)
+        self.assertNotEqual(after.hardware.latest_imu, before.hardware.latest_imu)
         self.assertEqual(after.observation_version, before.observation_version)
 
     def test_concurrent_collection_calls_do_not_overlap_sensor_reads(self) -> None:
@@ -703,16 +703,14 @@ class InputPipelineTests(unittest.TestCase):
                 self.sources.current = replace(
                     self.sources.current, speed=replace(speed, value=12.0)
                 )
-                hardware = (
-                    pool.submit(self.collector.collect).result(timeout=1).hardware
-                )
-                self.assertEqual(present(hardware.speed).value, 12.0)
+                collected = pool.submit(self.collector.collect).result(timeout=1)
+                self.assertEqual(present(collected.speed).value, 12.0)
                 self.assertEqual(self.buffer.snapshot().frame_sequences, (1, 2))
             finally:
                 release.set()
             result = running.result(timeout=1)
-        self.assertIs(result.hardware, hardware)
-        self.assertEqual(present(result.hardware.speed).value, 12.0)
+        self.assertIs(result.hardware, collected.hardware)
+        self.assertEqual(present(result.speed).value, 12.0)
         self.assertEqual(self.buffer.snapshot().frame_sequences, (2,))
 
     def test_full_frame_buffer_does_not_prevent_speed_updates(self) -> None:
@@ -724,7 +722,7 @@ class InputPipelineTests(unittest.TestCase):
             self.sources.current, speed=replace(speed, value=12.0)
         )
         state = self.collector.collect()
-        self.assertEqual(present(state.hardware.speed).value, 12.0)
+        self.assertEqual(present(state.speed).value, 12.0)
         self.assertEqual(self.buffer.snapshot().frame_sequences, before)
         self.assertIn("input_buffer_rejected", {i.code for i in state.hardware.issues})
 
@@ -789,7 +787,7 @@ class InputPipelineTests(unittest.TestCase):
 
         def publish_newer(model_input: ModelInput) -> None:
             self.store.publish_perception(
-                latest, (), model_input.sequence + 1, self.clock.now(), ()
+                latest, (), model_input.sequence + 1, ()
             )
 
         self.models["model-1"].on_infer = publish_newer
@@ -818,7 +816,7 @@ class InputPipelineTests(unittest.TestCase):
     def test_old_model_publication_cannot_replace_newer_results(self) -> None:
         latest = PerceptionObservations(signal=self.sources.current.signal)
         self.assertTrue(
-            self.store.publish_perception(latest, (), 2, self.clock.now(), ())
+            self.store.publish_perception(latest, (), 2, ())
         )
         before = self.store.snapshot()
         self.assertFalse(
@@ -826,7 +824,6 @@ class InputPipelineTests(unittest.TestCase):
                 PerceptionObservations(),
                 (),
                 1,
-                self.clock.now(),
                 (),
             )
         )
