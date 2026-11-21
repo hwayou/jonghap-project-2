@@ -1,5 +1,35 @@
 # jonghap-project-2
 
+## 실행 흐름
+
+Python 3.12 이상에서 `./run --frames 12`로 합성 프레임과 판정 결과를 확인할 수 있습니다.
+
+```mermaid
+flowchart LR
+    entry["./run"] --> setup["설정 읽기·어댑터 조립"]
+    config["config.toml"] --> setup
+    setup --> capture["프레임 캡처"]
+    capture --> video["원본 프레임 출력"]
+    capture --> analysis["관측 수집 → 추론 → 판정"]
+    analysis --> status["알림·주행상태 출력"]
+```
+
+실행 진입점은 `headless.py`입니다. 설정을 읽어 `adapter_factory.py`에서 구현을 연결하고,
+`streaming.py`에서 캡처와 분석을 실행합니다. 기본 모드는 원본 프레임을 별도 작업에서 내보냅니다.
+`--sync`를 쓰면 프레임마다 분석을 마친 뒤 출력합니다. [실행 진입점](src/dilemma_zone/headless.py) · [실시간 실행부](src/dilemma_zone/adapters/inbound/streaming.py)
+
+### 설정 파일 읽는 법
+
+| 항목 | 역할 |
+| --- | --- |
+| `[adapters]` | 이번 실행에서 사용할 Python 구현을 `모듈:클래스` 또는 `모듈:팩터리`로 지정합니다. `camera`에는 `fixtures/video/sample01.mp4`처럼 영상 경로도 쓸 수 있습니다. |
+| `[models]` | 가중치를 읽는 팩터리에 같은 키의 파일 경로를 전달합니다. 예를 들어 `[adapters].traffic`의 팩터리는 `[models].traffic`을 받습니다. 상대 경로의 기준은 설정 파일입니다. |
+| `[adapter_options.<역할>]` | 장치 번호 등 해당 어댑터에 필요한 옵션을 지정합니다. |
+
+`traffic`은 신호등 추론, `stopline`은 정지선 추론, `speed`는 속도 관측 역할입니다.
+모델 파일은 `models/` 아래에 역할별로 두고 샘플 영상은 `fixtures/video/`에 둡니다.
+기본 설정에 선택된 모의 구현은 자체 관측을 사용합니다. [실행 설정](config.toml) · [설치 어댑터 연결](docs/board-integration.md)
+
 ## 앱 코어
 
 하드웨어 수집, 모델 추론, 판정·상태 갱신, 알림 전달, 상태 출력을 별도 유스케이스로 둡니다. 불변 주행상태(`DrivingState`)의 `hardware`에는 속도·최신 IMU 관측을, `perception`에는 모델 결과를 보관합니다. 원본 영상·IMU 시계열은 별도 입력 버퍼에서 공유합니다. 정지·통과 결과를 경고 여부로 바꾸는 알림 정책은 내부 도메인 로직입니다.
@@ -76,22 +106,11 @@ ruff format --check src tests
 mypy src tests
 ```
 
-### 실행 구성
-
-`main()`은 설정 로드, 어댑터 선택, 앱 조립, 실행의 네 단계를 호출합니다. `build_application()`은 전달받은 포트 구현체를 각 유스케이스에 주입하며, State와 버퍼는 한 번만 생성해 공유합니다.
-
-저장소 루트의 `config.toml`에서 이번 실행에 사용할 어댑터와 정책을 지정합니다.
-`[adapters]`의 키는 역할이고 값은 실행할 구현 경로입니다. 내장 어댑터는 `모듈:클래스`,
-외부 어댑터는 `모듈:팩터리`를 사용합니다. `camera`에 영상 파일 경로를 쓰면 파일 입력 어댑터를 선택합니다.
-
-`traffic`은 신호등 추론, `stopline`은 정지선 추론, `speed`는 속도 관측 역할입니다.
-`[adapters]`와 `[models]`에서 같은 키를 짝지어 사용합니다. 예를 들어 `[adapters].traffic`에
-적힌 팩터리는 `[models].traffic`의 파일 경로를 `context.options["model_path"]`로 받습니다.
-기본 설정의 모의 어댑터는 자체 관측으로 실행됩니다. [보드 실행 및 어댑터 연결](docs/board-integration.md)
+### 정책과 IMU 설정
 
 감속도는 `[deceleration_policy]`에서 값(`deceleration_mps2`)·버전·출처·적용 조건을 함께 설정합니다. 기본 고정 어댑터는 [FHWA Traffic Signal Timing Manual, 5.3.2절](https://ops.fhwa.dot.gov/publications/fhwahop08024/chapter5.htm)의 황색신호 대응 기준 10 ft/s²를 3.048 m/s²로 환산한 정책을 반환합니다. 노면·경사·차량별 제동 능력을 추정하거나 보장하는 값은 아닙니다. `applicability`는 명시한 가정이며 센서로 확인한 적용 여부가 아닙니다.
 
-기존 TOML의 `[parameters].deceleration_mps2`는 `[deceleration_policy]`로 옮기고 `[adapters]`에 `deceleration_policy = "fixed"`를 추가해야 합니다. 외부 알고리즘은 `request.deceleration_policy.deceleration_mps2`를 읽고, 결과의 `deceleration_policy_version`에 요청한 정책 버전을 반환합니다.
+`[adapters].deceleration_policy`에서 감속도 정책 구현을 선택합니다. 외부 알고리즘은 `request.deceleration_policy.deceleration_mps2`를 읽고, 결과의 `deceleration_policy_version`에 요청한 정책 버전을 반환합니다.
 
 [application]의 `imu_enabled`를 `false`로 바꾸면 IMU 어댑터를 생성하지 않고 두 모델에 RGB·depth 프레임과 빈 IMU 표본 튜플을 전달합니다. `true`(생략 시 기본값)에서는 프레임과 대응하는 IMU 표본이 준비되면 추론합니다. IMU의 효과를 비교할 때는 같은 기록을 두 설정으로 실행하고 두 실행에 모두 포함된 프레임을 비교합니다.
 

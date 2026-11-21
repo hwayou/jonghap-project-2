@@ -1,36 +1,35 @@
-# 이번 실행에 사용할 어댑터와 정책을 선택한다.
-[application]
-session_id = "driving-session"
-# false면 IMU 없이 RGB·depth 프레임만으로 추론한다.
-imu_enabled = false
-
-[clock]
-id = "board-monotonic"
-# manual 시계 선택 시 사용하는 시작 시각(나노초).
-ns = 2_000_000_000
-
+# ./run이 읽는 실행 설정이다.
 [adapters]
-# 어댑터는 Python의 모듈:클래스 또는 모듈:팩터리 경로로 지정한다.
-clock = "dilemma_zone.adapters.outbound.monotonic_clock:MonotonicClock"
-# 녹화로 검증할 때는 카메라 값에 fixtures/video/sample01.mp4 같은 경로를 지정한다.
+# 입력과 시각. camera에는 fixtures/video/sample01.mp4 같은 경로도 쓸 수 있다.
 camera = "dilemma_zone.adapters.simulation:SyntheticCamera"
 imu = "dilemma_zone.adapters.simulation:SyntheticImu"
 speed = "dilemma_zone.adapters.simulation:ReplayObservations"
+clock = "dilemma_zone.adapters.outbound.monotonic_clock:MonotonicClock"
+
+# 추론과 판정
 traffic = "dilemma_zone.adapters.simulation:InjectedModel"
 stopline = "dilemma_zone.adapters.simulation:InjectedModel"
 algorithm = "dilemma_zone.adapters.simulation:InjectedConditionCalculator"
 deceleration_policy = "dilemma_zone.adapters.outbound.deceleration:FixedDecelerationPolicyAdapter"
+
+# 알림과 기록
 notification = "dilemma_zone.adapters.simulation:MemoryNotifications"
 output = "dilemma_zone.adapters.outbound.console:ConsoleOutput"
 evidence = "dilemma_zone.adapters.simulation:DiscardEvidence"
 
 [models]
-# [adapters]에서 같은 이름으로 선택한 구현에 제공할 가중치 경로다.
-# 기본으로 선택한 모의 구현은 자체 관측값을 반환한다.
-# 가중치를 읽는 어댑터를 선택하면 이 파일 기준으로 경로를 해석한다.
+speed = "models/speed/model/nuimages-l1.onnx"
 traffic = "models/traffic/model/traffic_v2_yolox_nano_lite_960x416.onnx"
 stopline = "models/stopline/model/stopline71621_mnv2_deeplabv3lite_960x416.onnx"
-speed = "models/speed/model/nuimages-l1.onnx"
+
+[application]
+session_id = "driving-session"
+imu_enabled = false
+
+[clock]
+id = "board-monotonic"
+# 수동 시계의 초기 시각(나노초).
+ns = 2_000_000_000
 
 [buffer]
 max_frames = 8
