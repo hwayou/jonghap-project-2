@@ -13,6 +13,8 @@ from dilemma_zone.application.ports.deceleration_policy.dto import DecelerationP
 from .application.policies import DeliveryPolicy, DilemmaParameters, ValidationPolicy
 
 DEFAULT_CONFIG_PATH = Path("config.toml")
+MODEL_ROLES = ("traffic", "stopline")
+LEGACY_MODEL_ROLES = {"traffic": "model_1", "stopline": "model_2"}
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -21,8 +23,8 @@ class AdapterSettings:
     camera: str
     imu: str
     speed: str
-    model_1: str
-    model_2: str
+    traffic: str
+    stopline: str
     algorithm: str
     deceleration_policy: str
     notification: str
@@ -63,6 +65,16 @@ def _section(data: Mapping[str, object], name: str) -> Mapping[str, object]:
     return cast(dict[str, object], value)
 
 
+def _normalize_model_roles(values: Mapping[str, object]) -> Mapping[str, object]:
+    normalized = dict(values)
+    for role, legacy in LEGACY_MODEL_ROLES.items():
+        if legacy in normalized:
+            if role in normalized:
+                raise ValueError(f"use only {role!r} for the {legacy!r} role")
+            normalized[role] = normalized.pop(legacy)
+    return normalized
+
+
 def _string(data: Mapping[str, object], name: str) -> str:
     value = data[name]
     if not isinstance(value, str) or not value.strip():
@@ -97,7 +109,7 @@ def read_settings(path: Path | None = None) -> Settings:
     data: Mapping[str, object] = tomllib.loads(config_path.read_text(encoding="utf-8"))
     app = _section(data, "application")
     clock = _section(data, "clock")
-    adapters = _section(data, "adapters")
+    adapters = _normalize_model_roles(_section(data, "adapters"))
     buffer = _section(data, "buffer")
     validation = _section(data, "validation")
     parameters = _section(data, "parameters")
@@ -106,13 +118,15 @@ def read_settings(path: Path | None = None) -> Settings:
         raise ValueError("move parameters.deceleration_mps2 to [deceleration_policy]")
     delivery = _section(data, "delivery")
     adapter_options = (
-        _section(data, "adapter_options") if "adapter_options" in data else {}
+        _normalize_model_roles(_section(data, "adapter_options"))
+        if "adapter_options" in data
+        else {}
     )
-    unknown_roles = adapter_options.keys() - {"camera", "speed", "model_1", "model_2"}
+    unknown_roles = adapter_options.keys() - {f.name for f in fields(AdapterSettings)}
     if unknown_roles:
         raise ValueError(f"unsupported adapter_options roles: {sorted(unknown_roles)}")
     model_paths = _section(data, "models") if "models" in data else {}
-    unknown_models = model_paths.keys() - {"traffic", "stopline", "speed"}
+    unknown_models = model_paths.keys() - {*MODEL_ROLES, "speed"}
     if unknown_models:
         raise ValueError(f"unsupported models: {sorted(unknown_models)}")
     interval = (

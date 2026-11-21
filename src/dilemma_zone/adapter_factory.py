@@ -40,7 +40,21 @@ from .adapters.simulation import (
     injected_models,
     synthetic_observations,
 )
-from .settings import Settings
+from .settings import MODEL_ROLES, Settings
+
+PORT_METHODS = {
+    "clock": "now",
+    "camera": "read_frames",
+    "imu": "read_samples",
+    "speed": "read_speed",
+    "traffic": "infer",
+    "stopline": "infer",
+    "algorithm": "calculate",
+    "deceleration_policy": "read_policy",
+    "notification": "notify",
+    "output": "output",
+    "evidence": "record",
+}
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -62,12 +76,11 @@ class AdapterBindings:
     evidence: EvidencePort
 
 
-def _select[T](role: str, name: str, factories: Mapping[str, Callable[[], T]]) -> T:
-    if name not in factories:
-        raise ValueError(
-            f"unsupported {role} adapter {name!r}; choose from: {', '.join(factories)}"
-        )
-    return factories[name]()
+def _builtin[T](
+    implementation: type[T], build: Callable[[], T], *legacy_names: str
+) -> dict[str, Callable[[], T]]:
+    path = f"{implementation.__module__}:{implementation.__name__}"
+    return dict.fromkeys((path, *legacy_names), build)
 
 
 def build_adapters(
@@ -78,28 +91,14 @@ def build_adapters(
 ) -> AdapterBindings:
     """설정에서 지정한 어댑터를 생성한다. 지원하지 않는 이름이면 ValueError를 일으킨다."""
     selected = settings.adapters
-    clock: ClockPort = _select(
-        "clock",
-        selected.clock,
-        {
-            "manual": lambda: ManualClock(settings.clock),
-            "monotonic": lambda: MonotonicClock(settings.clock.clock_id),
-        },
-    )
+    clock: ClockPort = ManualClock(settings.clock)
 
-    def external(role: str, adapter_id: str, model_id: str | None = None) -> object:
+    def external(role: str, adapter_id: str) -> object:
         factory = load_adapter_factory(role, adapter_id)
         if resources is None:
             raise ValueError(f"external {role} adapter requires a session resource stack")
         options = dict(settings.adapter_options.get(role, {}))
-        model_name = {
-            "model_1": "traffic",
-            "model_2": "stopline",
-            "speed": "speed",
-        }.get(role)
-        model_path = (
-            settings.model_paths.get(model_name) if model_name is not None else None
-        )
+        model_path = settings.model_paths.get(role)
         if model_path is not None:
             options["model_path"] = str(settings.config_dir / model_path)
         adapter = factory(
@@ -109,18 +108,28 @@ def build_adapters(
                 config_dir=settings.config_dir,
                 options=options,
                 resources=resources,
-                model_id=model_id,
+                model_id=role if role in MODEL_ROLES else None,
             ),
         )
-        method = {
-            "camera": "read_frames",
-            "speed": "read_speed",
-            "model_1": "infer",
-            "model_2": "infer",
-        }[role]
+        method = PORT_METHODS[role]
         if not callable(getattr(adapter, method, None)):
             raise TypeError(f"adapter {role}.{adapter_id} must implement {method}()")
         return adapter
+
+    def select[T](role: str, builtins: Mapping[str, Callable[[], T]]) -> T:
+        name = getattr(selected, role)
+        build = builtins.get(name)
+        return build() if build is not None else cast(T, external(role, name))
+
+    clock = select(
+        "clock",
+        {
+            **_builtin(ManualClock, lambda: ManualClock(settings.clock), "manual"),
+            **_builtin(
+                MonotonicClock, lambda: MonotonicClock(settings.clock.clock_id), "monotonic"
+            ),
+        },
+    )
 
     # 속도 어댑터와 두 시험용 모델이 같은 주행 상황을 읽도록 한다.
     @cache
@@ -134,16 +143,12 @@ def build_adapters(
 
     @cache
     def models() -> dict[str, InjectedModel]:
-        return injected_models(source(), record_calls=record_simulation_calls)
+        return injected_models(
+            source(), model_ids=MODEL_ROLES, record_calls=record_simulation_calls
+        )
 
-    output_factories: Mapping[str, Callable[[], OutputPort]] = {
-        "memory": MemoryOutput,
-        "console": ConsoleOutput,
-    }
     camera: ReadCameraFramesPort
-    if selected.camera == "synthetic":
-        camera = SyntheticCamera(clock, settings.session_id)
-    elif is_video_path(selected.camera):
+    if is_video_path(selected.camera):
         if resources is None:
             raise ValueError("video file camera requires a session resource stack")
         file_camera = VideoFileCamera(
@@ -155,65 +160,71 @@ def build_adapters(
         resources.callback(file_camera.close)
         camera = file_camera
     else:
-        camera = cast(ReadCameraFramesPort, external("camera", selected.camera))
+        camera = select(
+            "camera",
+            _builtin(
+                SyntheticCamera,
+                lambda: SyntheticCamera(clock, settings.session_id),
+                "synthetic",
+            ),
+        )
 
     return AdapterBindings(
         clock=clock,
         camera=camera,
         imu=(
-            _select(
+            select(
                 "imu",
-                selected.imu,
-                {"synthetic": lambda: SyntheticImu(clock, settings.session_id)},
+                _builtin(
+                    SyntheticImu,
+                    lambda: SyntheticImu(clock, settings.session_id),
+                    "synthetic",
+                ),
             )
             if settings.imu_enabled
             else None
         ),
-        speed=(
-            source()
-            if selected.speed in ("synthetic", "replay")
-            else cast(ReadSpeedObservationPort, external("speed", selected.speed))
-        ),
+        speed=select("speed", _builtin(ReplayObservations, source, "synthetic", "replay")),
         models={
-            model_id: (
-                models()[model_id]
-                if adapter_id == "injected"
-                else cast(ModelInferencePort, external(role, adapter_id, model_id))
+            role: select(
+                role, _builtin(InjectedModel, lambda role=role: models()[role], "injected")
             )
-            for model_id, role, adapter_id in (
-                ("model-1", "model_1", selected.model_1),
-                ("model-2", "model_2", selected.model_2),
-            )
+            for role in MODEL_ROLES
         },
-        algorithm=_select(
+        algorithm=select(
             "algorithm",
-            selected.algorithm,
-            {
-                "injected": lambda: InjectedConditionCalculator(
+            _builtin(
+                InjectedConditionCalculator,
+                lambda: InjectedConditionCalculator(
                     True, False, record_calls=record_simulation_calls
                 ),
-            },
+                "injected",
+            ),
         ),
-        deceleration_policy=_select(
+        deceleration_policy=select(
             "deceleration_policy",
-            selected.deceleration_policy,
-            {
-                "fixed": lambda: FixedDecelerationPolicyAdapter(
-                    settings.deceleration_policy
-                )
-            },
+            _builtin(
+                FixedDecelerationPolicyAdapter,
+                lambda: FixedDecelerationPolicyAdapter(settings.deceleration_policy),
+                "fixed",
+            ),
         ),
-        notification=_select(
+        notification=select(
             "notification",
-            selected.notification,
+            _builtin(MemoryNotifications, MemoryNotifications, "memory"),
+        ),
+        output=select(
+            "output",
             {
-                "memory": MemoryNotifications,
+                **_builtin(ConsoleOutput, ConsoleOutput, "console"),
+                **_builtin(MemoryOutput, MemoryOutput, "memory"),
             },
         ),
-        output=_select("output", selected.output, output_factories),
-        evidence=_select(
+        evidence=select(
             "evidence",
-            selected.evidence,
-            {"memory": MemoryEvidence, "none": DiscardEvidence},
+            {
+                **_builtin(MemoryEvidence, MemoryEvidence, "memory"),
+                **_builtin(DiscardEvidence, DiscardEvidence, "none"),
+            },
         ),
     )

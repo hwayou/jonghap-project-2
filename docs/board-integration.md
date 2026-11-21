@@ -45,8 +45,8 @@ camera = "fixtures/video/sample01.mp4"
 [project.entry-points."dilemma_zone.adapters"]
 "camera.board" = "board_camera:build"
 "speed.board" = "board_speed:build"
-"model_1.traffic" = "traffic_model:build"
-"model_2.stopline" = "stopline_model:build"
+"traffic.vision" = "traffic_model:build"
+"stopline.vision" = "stopline_model:build"
 ```
 
 팩터리 `build(context)`에는 [AdapterContext](../src/dilemma_zone/adapter_plugins.py)가 전달됩니다.
@@ -55,20 +55,20 @@ camera = "fixtures/video/sample01.mp4"
 | --- | --- |
 | 카메라 | [`ReadCameraFramesPort`](../src/dilemma_zone/application/ports/camera/port.py)를 구현합니다. `CameraFrame`에 같은 촬영 묶음의 RGB·depth와 보정 ID를 담습니다. `context.session_id`와 `context.clock.now()`의 시계 기준을 사용해 수신·정렬 시각을 기록합니다. 장치의 새 프레임이 없을 때는 빈 튜플을 반환합니다. |
 | 속도 | [`ReadSpeedObservationPort`](../src/dilemma_zone/application/ports/speed/port.py)를 구현합니다. m/s 단위의 속력과 측정 시각을 담은 관측을 반환합니다. |
-| 신호등·정지선 | [`ModelInferencePort`](../src/dilemma_zone/application/ports/model_inference/port.py)를 구현합니다. `ModelResult`에 `context.model_id`, `model_input.sequence`, 프레임 ID와 촬영 시각(`aligned_at` 또는 `source_at`)을 반환합니다. |
+| 신호등(`traffic`)·정지선(`stopline`) | [`ModelInferencePort`](../src/dilemma_zone/application/ports/model_inference/port.py)를 구현합니다. `ModelResult`에 역할과 동일한 `context.model_id`, `model_input.sequence`, 프레임 ID와 촬영 시각(`aligned_at` 또는 `source_at`)을 반환합니다. |
 
 장치나 모델에 종료 호출이 필요하면 팩터리에서 `context.resources.callback(adapter.close)`로 등록합니다. 앱은 선택한 팩터리를 세션 시작 시 한 번 호출하고 세션 종료 후 등록된 자원을 닫습니다. 카메라 읽기와 모델 실행은 동기 호출이므로, 장치 단절이나 오류를 감지하면 각 어댑터가 반환하거나 예외를 올려야 합니다.
 
 ## 보드 로컬 설정
 
-각 어댑터를 `./run`과 같은 Python 환경에 설치합니다. `config.toml`의 `[adapters]`에서 해당 역할의 등록 ID나 `모듈:팩터리` 경로를 지정합니다. 위 예시에서 속도 어댑터는 `speed = "board"` 또는 `speed = "board_speed:build"`로 연결할 수 있습니다.
+각 어댑터를 `./run`과 같은 Python 환경에 설치합니다. `config.toml`의 `[adapters]`에서 역할별로 `모듈:팩터리` 경로를 지정합니다. 패키지가 등록한 ID도 사용할 수 있습니다.
 
 ```toml
 [adapters]
-camera = "board"
+camera = "board_camera:build"
 speed = "board_speed:build"
-model_1 = "traffic"
-model_2 = "stopline"
+traffic = "traffic_model:build"
+stopline = "stopline_model:build"
 
 [models]
 traffic = "models/traffic/model/traffic_v2_yolox_nano_lite_960x416.onnx"
@@ -79,7 +79,9 @@ speed = "models/speed/model/nuimages-l1.onnx"
 device = "/dev/video0"
 ```
 
-`[models]`의 `traffic`, `stopline`, `speed`는 각각 `model_1`, `model_2`, `speed` 팩터리의 `context.options["model_path"]`에 전달합니다. 앱이 설정 파일 위치를 기준으로 모델 경로를 해석합니다. 별도 모델 파일이 필요한 역할의 경로만 지정할 수 있습니다. 장치 번호 같은 옵션의 이름은 각 팩터리가 정합니다.
+조립부는 `[adapters]`와 `[models]`의 키를 맞춰 경로를 전달합니다. 예를 들어 `[adapters].stopline`의 팩터리는 `[models].stopline`을 `context.options["model_path"]`로 받습니다. 앱이 설정 파일 위치를 기준으로 상대 경로를 해석합니다. 별도 모델 파일이 필요한 역할의 경로만 지정할 수 있습니다. 장치 번호 같은 옵션의 이름은 각 팩터리가 정합니다.
+
+시계 팩터리를 호출할 때 `context.clock.now()`는 `[clock]`에 지정한 초기 시각을 제공합니다. 이후 팩터리에는 선택한 시계 어댑터가 전달됩니다.
 
 ```bash
 ./run --frames 60 > states.jsonl 2> frames.jsonl

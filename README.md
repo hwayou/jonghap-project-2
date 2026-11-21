@@ -80,23 +80,14 @@ mypy src tests
 
 `main()`은 설정 로드, 어댑터 선택, 앱 조립, 실행의 네 단계를 호출합니다. `build_application()`은 전달받은 포트 구현체를 각 유스케이스에 주입하며, State와 버퍼는 한 번만 생성해 공유합니다.
 
-저장소 루트의 `config.toml`에서 이번 실행에 사용할 어댑터와 정책을 지정합니다. `[adapters]`에서 선택할 수 있는 이름은 다음과 같습니다.
+저장소 루트의 `config.toml`에서 이번 실행에 사용할 어댑터와 정책을 지정합니다.
+`[adapters]`의 키는 역할이고 값은 실행할 구현 경로입니다. 내장 어댑터는 `모듈:클래스`,
+외부 어댑터는 `모듈:팩터리`를 사용합니다. `camera`에 영상 파일 경로를 쓰면 파일 입력 어댑터를 선택합니다.
 
-| 역할 | 설정에서 선택할 이름 |
-| --- | --- |
-| 시각 | `manual`, `monotonic` |
-| 카메라 입력 (`camera`) | `synthetic`, 녹화 파일 경로, 설치한 카메라 어댑터 ID |
-| IMU 입력 (`imu`) | `synthetic` |
-| 속도 (`speed`) | `synthetic`, 설치한 속도 어댑터 ID, `모듈:팩터리` |
-| 감속도 정책 (`deceleration_policy`) | `fixed` |
-| 모델 1·2 | `injected` 또는 설치한 모델 어댑터 ID |
-| 판정 알고리즘, 알림 | 각각 `injected`, `memory` |
-| 근거 기록 | `memory`, `none` |
-| 출력 | `console`, `memory` |
-
-예를 들어 `output = "memory"`로 바꾸면 메모리에 출력 요청을 보관합니다. 기본 설정은 모의 주행용입니다. 카메라·속도·모델 패키지의 등록과 보드별 설정은 [보드 실행 및 어댑터 연결](docs/board-integration.md)을 따릅니다.
-
-`[models]`에는 `traffic`, `stopline`, `speed` 파일 경로를 지정할 수 있습니다. 외부 어댑터는 해당 역할의 경로를 `context.options["model_path"]`로 받습니다.
+`traffic`은 신호등 추론, `stopline`은 정지선 추론, `speed`는 속도 관측 역할입니다.
+`[adapters]`와 `[models]`에서 같은 키를 짝지어 사용합니다. 예를 들어 `[adapters].traffic`에
+적힌 팩터리는 `[models].traffic`의 파일 경로를 `context.options["model_path"]`로 받습니다.
+기본 설정의 모의 어댑터는 자체 관측으로 실행됩니다. [보드 실행 및 어댑터 연결](docs/board-integration.md)
 
 감속도는 `[deceleration_policy]`에서 값(`deceleration_mps2`)·버전·출처·적용 조건을 함께 설정합니다. 기본 고정 어댑터는 [FHWA Traffic Signal Timing Manual, 5.3.2절](https://ops.fhwa.dot.gov/publications/fhwahop08024/chapter5.htm)의 황색신호 대응 기준 10 ft/s²를 3.048 m/s²로 환산한 정책을 반환합니다. 노면·경사·차량별 제동 능력을 추정하거나 보장하는 값은 아닙니다. `applicability`는 명시한 가정이며 센서로 확인한 적용 여부가 아닙니다.
 

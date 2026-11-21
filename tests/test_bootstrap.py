@@ -193,7 +193,7 @@ class BootstrapTests(unittest.TestCase):
     def test_adapter_plugins_receive_local_options_and_registered_model_id(self) -> None:
         original = SIMULATION_CONFIG.read_text()
         custom = original.replace('camera = "synthetic"', 'camera = "board"')
-        custom = custom.replace('model_2 = "injected"', 'model_2 = "stopline"')
+        custom = custom.replace('stopline = "injected"', 'model_2 = "stopline"')
         custom += '\n[adapter_options.model_2]\nweights = "models/local.onnx"\n'
         closed: list[str] = []
 
@@ -203,11 +203,11 @@ class BootstrapTests(unittest.TestCase):
             return SyntheticCamera(context.clock, context.session_id)
 
         def stopline(context: AdapterContext) -> InjectedModel:
-            self.assertEqual(context.model_id, "model-2")
+            self.assertEqual(context.model_id, "stopline")
             self.assertEqual(context.config_dir, path.parent.resolve())
             self.assertEqual(context.options, {"weights": "models/local.onnx"})
             context.resources.callback(closed.append, "stopline")
-            model = baseline.models["model-2"]
+            model = baseline.models["stopline"]
             assert isinstance(model, InjectedModel)
             return model
 
@@ -226,6 +226,8 @@ class BootstrapTests(unittest.TestCase):
                     *, group: str, name: str
                 ) -> tuple[EntryPoint, ...]:
                     self.assertEqual(group, "dilemma_zone.adapters")
+                    if name not in factories:
+                        return ()
                     entry = create_autospec(EntryPoint, instance=True)
                     entry.load.return_value = factories[name]
                     return (entry,)
@@ -245,10 +247,13 @@ class BootstrapTests(unittest.TestCase):
         selected = original.replace(
             'speed = "synthetic"', 'speed = "configured_adapters:build_speed"'
         )
-        for role in ("model_1", "model_2"):
+        for role in ("traffic", "stopline"):
             selected = selected.replace(
                 f'{role} = "injected"', f'{role} = "configured_adapters:build_model"'
             )
+        selected = selected.replace(
+            'output = "console"', 'output = "configured_adapters:build_output"'
+        )
         selected += """
 [models]
 traffic = "models/traffic/model.onnx"
@@ -270,7 +275,11 @@ sample_hz = 2
             return baseline.models[context.model_id]
 
         module = ModuleType("configured_adapters")
-        module.__dict__.update(build_speed=build_speed, build_model=build_model)
+        module.__dict__.update(
+            build_speed=build_speed,
+            build_model=build_model,
+            build_output=lambda _: baseline.output,
+        )
         with TemporaryDirectory() as directory:
             config = Path(directory).resolve() / "config.toml"
             config.write_text(selected)
@@ -285,15 +294,12 @@ sample_hz = 2
                 run_application(app)
                 self.assertEqual(len(app.store.snapshot().perception.results), 2)
                 self.assertIs(adapters.speed, baseline.speed)
+                self.assertIs(adapters.output, baseline.output)
 
-            for role, model in (
-                ("speed", "speed"),
-                ("model-1", "traffic"),
-                ("model-2", "stopline"),
-            ):
+            for role in ("speed", "traffic", "stopline"):
                 self.assertEqual(
                     contexts[role].options["model_path"],
-                    str(config.parent / "models" / model / "model.onnx"),
+                    str(config.parent / "models" / role / "model.onnx"),
                 )
         self.assertEqual(contexts["speed"].options["sample_hz"], 2)
         self.assertIsNone(contexts["speed"].model_id)
@@ -323,7 +329,7 @@ sample_hz = 2
         self.assertEqual(second.store.snapshot().version, 0)
         self.assertIsNot(first_adapters.speed, second_adapters.speed)
         self.assertIsNot(
-            first_adapters.models["model-1"], second_adapters.models["model-1"]
+            first_adapters.models["traffic"], second_adapters.models["traffic"]
         )
         run_application(second)
         self.assertEqual(second.store.snapshot().perception.input_sequence, 1)

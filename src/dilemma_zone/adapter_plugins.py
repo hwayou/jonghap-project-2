@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import cast
 
 from .application.ports.clock.port import ClockPort
+from .settings import LEGACY_MODEL_ROLES
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -33,6 +34,11 @@ def load_adapter_factory(
     else:
         name = f"{role}.{adapter_id}"
         matches = entry_points(group="dilemma_zone.adapters", name=name)
+        if not matches and role in LEGACY_MODEL_ROLES:
+            matches = entry_points(
+                group="dilemma_zone.adapters",
+                name=f"{LEGACY_MODEL_ROLES[role]}.{adapter_id}",
+            )
         if not matches:
             raise ValueError(f"unsupported {role} adapter {adapter_id!r}: install {name!r}")
         if len(matches) != 1:

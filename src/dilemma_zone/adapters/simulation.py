@@ -149,7 +149,10 @@ class InjectedModel:
 
 
 def injected_models(
-    source: ReplayObservations, *, record_calls: bool = True
+    source: ReplayObservations,
+    *,
+    model_ids: tuple[str, str] = ("model-1", "model-2"),
+    record_calls: bool = True,
 ) -> dict[str, InjectedModel]:
     # 시험에서는 두 모델이 각각 신호와 차량 움직임을 맡는다.
     def first() -> PerceptionObservations:
@@ -162,8 +165,8 @@ def injected_models(
         return PerceptionObservations(motion=source.current.motion)
 
     return {
-        "model-1": InjectedModel("model-1", first, record_calls=record_calls),
-        "model-2": InjectedModel("model-2", second, record_calls=record_calls),
+        model_id: InjectedModel(model_id, observations, record_calls=record_calls)
+        for model_id, observations in zip(model_ids, (first, second), strict=True)
     }
 
 

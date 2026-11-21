@@ -23,7 +23,7 @@ class StreamingTests(unittest.TestCase):
             ),
         )
         self.adapters = build_adapters(self.settings)
-        model = self.adapters.models["model-1"]
+        model = self.adapters.models["traffic"]
         assert isinstance(model, InjectedModel)
         self.model = model
 
