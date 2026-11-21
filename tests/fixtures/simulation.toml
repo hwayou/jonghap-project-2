@@ -10,17 +10,17 @@ id = "test-clock"
 ns = 2_000_000_000
 
 [adapters]
-clock = "manual"
-camera = "synthetic"
-imu = "synthetic"
-speed = "synthetic"
-traffic = "injected"
-stopline = "injected"
-algorithm = "injected"
+clock = "simulation_fixtures:build_clock"
+camera = "simulation_fixtures:build_camera"
+imu = "simulation_fixtures:build_imu"
+speed = "simulation_fixtures:build_speed"
+traffic = "simulation_fixtures:build_model"
+stopline = "simulation_fixtures:build_model"
+algorithm = "simulation_fixtures:build_algorithm"
 deceleration = "fixed"
-notification = "memory"
+notification = "simulation_fixtures:build_notifications"
 output = "console"
-evidence = "memory"
+evidence = "simulation_fixtures:build_evidence"
 
 [buffer]
 max_frames = 8

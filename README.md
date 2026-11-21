@@ -2,7 +2,7 @@
 
 ## 실행 흐름
 
-Python 3.12 이상에서 `./run --frames 12`로 합성 프레임과 판정 결과를 확인할 수 있습니다.
+Python 3.12 이상에서 [실행에 필요한 패키지](docs/board-integration.md#디스플레이-없이-확인)를 설치한 뒤 `./run --frames 12`로 샘플 프레임과 ONNX 추론 결과를 확인할 수 있습니다.
 
 ```mermaid
 flowchart LR
@@ -28,7 +28,7 @@ flowchart LR
 
 `traffic`은 신호등 추론, `stopline`은 정지선 추론, `speed`는 속도 관측 역할입니다.
 모델 파일은 `models/` 아래에 역할별로 두고 샘플 영상은 `fixtures/video/`에 둡니다.
-기본 설정에 선택된 모의 구현은 자체 관측을 사용합니다. [실행 설정](config.toml) · [설치 어댑터 연결](docs/board-integration.md)
+기본 실행은 샘플 영상과 신호등·정지선 CPU 모델을 사용합니다. [실행 설정](config.toml) · [설치 어댑터 연결](docs/board-integration.md)
 
 ## 앱 코어
 
@@ -53,11 +53,10 @@ flowchart LR
 | [domain/notification_policy.py](src/dilemma_zone/domain/notification_policy.py) | 정지·통과 네 조합과 판단불가를 요구 알림 상태로 변환 |
 | [adapters/inbound/runtime.py](src/dilemma_zone/adapters/inbound/runtime.py) | 수집·추론의 별도 실행 진입점과 순차 데모 실행 |
 | [adapters/outbound/](src/dilemma_zone/adapters/outbound/) | 실제 관측·알고리즘·장치 어댑터를 추가할 위치 |
-| [adapters/simulation.py](src/dilemma_zone/adapters/simulation.py) | 시험 입력·시각·판정 결과 주입, 메모리 알림·출력·근거 어댑터 |
+| [tests/simulation_fixtures.py](tests/simulation_fixtures.py) | 자동 테스트에 사용하는 모의 입력·시계·출력 |
 | [settings.py](src/dilemma_zone/settings.py), [config.toml](config.toml) | 앱 실행 설정 로드와 어댑터 선택 |
 | [adapter_factory.py](src/dilemma_zone/adapter_factory.py) | 설정 이름으로 포트별 어댑터 생성, `AdapterBindings`로 전달 |
 | [bootstrap.py](src/dilemma_zone/bootstrap.py) | 설정 로드 → 어댑터 선택 → 공통 앱 조립 → 한 번 실행 |
-| [demo.py](src/dilemma_zone/demo.py) | 공통 앱 조립을 사용해 네 판정 조합 실행 |
 
 ### 포트와 DTO 위치
 
@@ -85,14 +84,11 @@ flowchart LR
 
 ### 실행과 검증
 
-Python 3.12 이상을 사용합니다. 합성 입력으로 실행하거나 unittest를 돌릴 때는 Python 표준 라이브러리만 사용합니다.
+Python 3.12 이상을 사용합니다. unittest는 테스트 전용 입력으로 실행합니다.
 
 ```bash
 # 기본 TOML 설정에 따라 한 번 실행
 PYTHONPATH=src python3 -B -m dilemma_zone.bootstrap
-
-# synthetic 관측과 주입한 판정 결과로 네 조합 실행
-PYTHONPATH=src python3 -B -m dilemma_zone.demo
 
 # 정책·유스케이스·실패·버전·동시 호출 검증
 PYTHONPATH=src python3 -B -m unittest discover -s tests -v
@@ -116,7 +112,7 @@ mypy src tests
 
 ### 보드에서 화면 없이 실행
 
-`./run`은 저장소 루트의 [config.toml](config.toml)에서 입력을 선택해 프레임을 최대 60장 캡처합니다. 기본값인 합성 입력은 Python 3.12 이상에서 바로 실행할 수 있습니다.
+`./run`은 저장소 루트의 [config.toml](config.toml)에서 입력을 선택해 프레임을 최대 60장 캡처합니다. 기본 설정에는 샘플 영상과 두 ONNX 파일이 필요합니다.
 프레임 로그는 표준 오류, 판정과 추론 결과는 표준 출력에 JSON 한 줄씩 기록합니다.
 
 ```bash
@@ -133,7 +129,7 @@ mypy src tests
 - **모델 추론:** `ModelInferencePort`를 구현한 두 모델에 같은 불변 `ModelInput`을 전달합니다. 현재는 순차 호출하고, 모델 ID·입력 순번·프레임 ID·입력 시각이 대응하는 결과만 반영합니다. 실패한 모델의 과거 결과를 새 입력에 섞지 않으며, 실패·관측 충돌 시 UC-02는 판단불가로 처리합니다.
 - **입력 버퍼:** 프레임·IMU 수, 동시 처리 입력 수와 IMU 조회 구간은 생성자에 주입합니다. 한도 도달 시 새 입력을 거절하고 수집 실패 사유에 기록합니다. 대기 프레임이 없을 때 IMU는 최근 표본만 용량 내에서 유지합니다. 모델별 연속 사용 종료·폐기 지점 중 가장 이른 지점까지 프레임을 해제하며, 중복 완료를 거절합니다. 대응 IMU가 아직 도착할 수 있으면 추론을 기다립니다. 순서대로 수용한 IMU 시각이 프레임 시각을 지났고 조회 구간에 표본이 없는 미사용 프레임은 폐기합니다. `frame_discarded_no_imu` 사유를 수집 근거에 남기고 모든 모델의 해제 경계에 반영해 이후 정상 프레임을 처리합니다. 사용 중인 프레임은 폐기하지 않습니다. 버퍼 포화 상태에서 복구한 수집 주기의 새 프레임은 기존 용량 정책에 따라 거절될 수 있으나, 폐기 후 다음 입력부터 다시 수용합니다.
 - **입력 검증:** 세션·진행 방향·대상·시계 대응·미래 시각·유효기간·허용 시차를 확인합니다. 모델 결과의 관측 시각뿐 아니라 실제 입력 프레임의 시각도 검사합니다. 필수 입력이 부족하면 판정 알고리즘을 호출하지 않습니다. 시간 보정이나 외삽은 수행하지 않습니다.
-- **판정 주입:** `CalculateDilemmaZoneConditionsPort`는 정지·통과 조건을 반환합니다. 앱 코어에는 정지거리 수식이나 추론 모델을 구현하지 않았습니다. 데모 알고리즘은 지정한 결과만 반환합니다.
+- **판정 주입:** `CalculateDilemmaZoneConditionsPort`는 정지·통과 조건을 반환합니다. `KinematicConditions` 어댑터는 코어가 검증해 전달한 관측으로 조건을 계산합니다.
 - **감속값 조회:** UC-02는 관측 검증과 판정 구간 확인 후 `ReadDecelerationValuePort.read_deceleration_value(context)`를 한 번 호출합니다. 어댑터가 반환한 감속값과 근거를 판정 입력에 넣고, 계산 결과의 버전을 대조합니다. 조회 실패·잘못된 반환값은 `deceleration_policy_failed`로 기록하고 판단불가로 처리합니다. 감속값과 근거는 `decision.request`를 통해 알림·출력·근거 기록에 보존되며 콘솔에도 표시됩니다.
 - **버전 대응:** 하드웨어·모델 영역은 별도 갱신 연산과 버전을 사용합니다. UC-02는 두 영역의 읽기 전용 `observations`를 사용합니다. 원본 입력이나 판정에 사용하지 않는 최신 IMU만 바뀌면 판정을 무효화하지 않습니다. 새 프레임의 모델 결과를 반영하거나 판정 입력·모델 실패 상태가 바뀌면 관측 버전을 갱신하고, 과거 판정을 현재 결과로 사용하지 않습니다.
 - **알림 전달:** 같은 접근·신호 사건·알림 상태의 성공한 전달은 주입한 반복 정책으로 제어합니다. 실패 재시도에는 같은 `delivery_key`를 사용하며, 어댑터가 이를 중복 제거에 사용합니다. 판단불가는 별도 상태로 전달하고 실제 표현은 어댑터에서 정합니다.
@@ -143,9 +139,9 @@ mypy src tests
 
 [#51](https://github.com/hwayou/jonghap-project-2/issues/51)은 초기 구현 단계이며 다음 작업이 남아 있습니다.
 
-- 실제 카메라·IMU·GPS 속도계, AI 모델 두 개, 딜레마존 알고리즘과 출력 어댑터 연결. 입력·모델 결과 DTO는 현재 흐름을 연결하기 위한 초기 계약이며 최종 필드는 담당자와 확정합니다.
+- 실제 카메라·IMU·속도계와 디스플레이 연결. 기본 CPU 어댑터는 검출 상자와 정지선 마스크를 제공하며, 실차 판정에는 대상 신호 선택·거리·신호 주기 등의 관측 연결이 필요합니다.
 - [#63](https://github.com/hwayou/jonghap-project-2/issues/63)에서 유효기간·허용 시차·복구 한계·반복 주기·판정 매개변수와 출처 확정. 생성자에 값을 주입하며 내장 실차 기준값은 없습니다.
 - 현재 빨강·초록, 황색시간 종료, 정지선 도달은 판정 구간 밖으로 처리합니다. 확인된 황색 시작 시각이 없는 최초 관측은 판단불가입니다. 이 초기 동작과 지연 결과 폐기·복구 시간 제한은 #63의 정책 확정 시 재검토합니다.
 - 실시간 IMU·속도의 독립 수집 주기, 알림 전달과 장치 호출의 시간 제한·재시도·취소 구성. 보드 검증 실행기의 분석 작업자는 프레임을 뽑을 때마다 수집부터 상태 출력까지 순차 호출합니다. 모델 어댑터는 동기 호출을 반환하거나 예외를 발생시키기 전에 해당 입력의 사용을 마쳐야 합니다.
 - [#80](https://github.com/hwayou/jonghap-project-2/pull/80)의 원천 DTO와 앱 소유 관측 계약 사이의 변환 어댑터 검토. 현재 구현은 미병합 DTO 코드에 의존하지 않습니다.
-- 실제 판정 어댑터를 연결한 DZ-AT-01~11 검증과 인식·추정·실차 성능 평가. 현재 시험은 synthetic 입력과 주입한 알고리즘 결과로 앱의 동작을 검증합니다.
+- 실제 관측을 연결한 DZ-AT-01~11 검증과 인식·추정·실차 성능 평가. 단위 테스트는 테스트용 입력과 주입한 판정 결과로 코어 동작을 검증합니다.

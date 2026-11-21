@@ -1,8 +1,9 @@
-"""미리 정한 센서 관측과 계산 결과로 앱의 동작을 시험하는 어댑터."""
+"""미리 정한 센서 관측과 계산 결과를 제공하는 테스트 도구."""
 
 from collections.abc import Callable
 from dataclasses import replace
 
+from dilemma_zone.adapter_plugins import AdapterContext
 from dilemma_zone.application.ports.camera.dto import CameraFrame, DepthImage, RgbImage
 from dilemma_zone.application.ports.clock.port import ClockPort
 from dilemma_zone.application.ports.common.dto import (
@@ -209,11 +210,6 @@ class InjectedConditionCalculator:
         )
 
 
-class DiscardEvidence:
-    def record(self, record: EvidenceRecord) -> None:
-        pass
-
-
 class MemoryEvidence:
     def __init__(self) -> None:
         self.records: list[EvidenceRecord] = []
@@ -308,3 +304,44 @@ def synthetic_observations(
             acceleration=sample(0.0, "acceleration", "test-line"),
         ),
     )
+
+
+def build_clock(context: AdapterContext) -> ManualClock:
+    return ManualClock(context.clock.now())
+
+
+def build_camera(context: AdapterContext) -> SyntheticCamera:
+    return SyntheticCamera(context.clock, context.session_id)
+
+
+def build_imu(context: AdapterContext) -> SyntheticImu:
+    return SyntheticImu(context.clock, context.session_id)
+
+
+def build_speed(context: AdapterContext) -> ReplayObservations:
+    return ReplayObservations(
+        synthetic_observations(context.clock.now(), session_id=context.session_id)
+    )
+
+
+def build_model(context: AdapterContext) -> InjectedModel:
+    assert context.model_id is not None
+    return injected_models(build_speed(context), model_ids=("traffic", "stopline"))[
+        context.model_id
+    ]
+
+
+def build_algorithm(context: AdapterContext) -> InjectedConditionCalculator:
+    return InjectedConditionCalculator(True, False)
+
+
+def build_notifications(context: AdapterContext) -> MemoryNotifications:
+    return MemoryNotifications()
+
+
+def build_evidence(context: AdapterContext) -> MemoryEvidence:
+    return MemoryEvidence()
+
+
+def build_output(context: AdapterContext) -> MemoryOutput:
+    return MemoryOutput()

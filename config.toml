@@ -1,21 +1,21 @@
 # ./run이 읽는 실행 설정이다.
 [adapters]
 # camera에는 fixtures/video/sample01.mp4 같은 경로도 쓸 수 있다.
-camera = "dilemma_zone.adapters.simulation:SyntheticCamera"
-imu = "dilemma_zone.adapters.simulation:SyntheticImu"
+camera = "fixtures/video/sample01.mp4"
 clock = "dilemma_zone.adapters.outbound.monotonic_clock:MonotonicClock"
-speed = "dilemma_zone.adapters.simulation:ReplayObservations"
+speed = "dilemma_zone.adapters.outbound.speed:UnavailableSpeed"
 deceleration = "dilemma_zone.adapters.outbound.deceleration:FixedDecelerationAdapter"
 
-traffic = "dilemma_zone.adapters.simulation:InjectedModel"
-stopline = "dilemma_zone.adapters.simulation:InjectedModel"
-algorithm = "dilemma_zone.adapters.simulation:InjectedConditionCalculator"
+traffic = "dilemma_zone.adapters.outbound.traffic_model:TrafficModelAdapter"
+stopline = "dilemma_zone.adapters.outbound.stopline_model:StopLineModelAdapter"
+algorithm = "dilemma_zone.adapters.outbound.kinematic:KinematicConditions"
 
-notification = "dilemma_zone.adapters.simulation:MemoryNotifications"
+notification = "dilemma_zone.adapters.outbound.notification:DiscardNotifications"
 output = "dilemma_zone.adapters.outbound.console:ConsoleOutput"
-evidence = "dilemma_zone.adapters.simulation:DiscardEvidence"
+evidence = "dilemma_zone.adapters.outbound.evidence:DiscardEvidence"
 
 [models]
+# 속도 모델을 읽는 어댑터를 연결할 때 사용하는 경로.
 speed = "models/speed/model/nuimages-l1.onnx"
 traffic = "models/traffic/model/traffic_v2_yolox_nano_lite_960x416.onnx"
 stopline = "models/stopline/model/stopline71621_mnv2_deeplabv3lite_960x416.onnx"
@@ -26,7 +26,7 @@ imu_enabled = false
 
 [clock]
 id = "board-monotonic"
-# 수동 시계의 초기 시각(나노초).
+# 시계 팩터리에 전달할 초기 시각(나노초).
 ns = 2_000_000_000
 
 [buffer]
@@ -43,8 +43,8 @@ require_arrival_time = true
 require_acceleration = false
 
 [parameters]
-version = "test-settings-v1"
-source = "synthetic test fixture"
+version = "kinematic-reference-v1"
+source = "Development assumptions for the kinematic calculator"
 reaction_time_s = 1.0
 time_margin_s = 0.2
 distance_margin_m = 1.0

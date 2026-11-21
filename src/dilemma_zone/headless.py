@@ -1,4 +1,4 @@
-"""복제한 저장소에서 모의 또는 설치한 입력으로 보드 실행을 검증한다."""
+"""설정한 입력과 어댑터로 화면 없이 앱을 검증한다."""
 
 import argparse
 import sys
@@ -29,9 +29,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         settings = read_settings(args.config)
         with ExitStack() as resources:
-            adapters = build_adapters(
-                settings, resources=resources, record_simulation_calls=False
-            )
+            adapters = build_adapters(settings, resources=resources)
             run_frames(
                 adapters,
                 settings,

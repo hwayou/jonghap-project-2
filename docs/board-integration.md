@@ -2,8 +2,12 @@
 
 ## 디스플레이 없이 확인
 
-Linux 보드에 저장소를 복제하고 Python 3.12 이상을 사용합니다. 저장소 루트의 `./run`은
-[config.toml](../config.toml)에 지정한 어댑터를 사용합니다. 처음에는 모의 RGB·depth와 주입 모델·판정 결과가 선택돼 있습니다.
+Linux의 Python 3.12 이상에서 저장소 루트의 `./run`을 실행합니다. [config.toml](../config.toml)의 기본 어댑터는 샘플 영상을 읽고 신호등·정지선 ONNX를 CPU에서 추론합니다. 사용할 모델 파일과 샘플 파일을 설정에 적힌 경로에 준비합니다.
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -e '.[replay,cpu-inference]'
+```
 
 ```bash
 ./run --frames 12 --fps 30 --snapshots board-frames > states.jsonl 2> frames.jsonl
@@ -11,18 +15,13 @@ Linux 보드에 저장소를 복제하고 Python 3.12 이상을 사용합니다.
 
 - `frames.jsonl`의 `sequence`와 `frame_id`가 증가하는지 확인합니다. 번호의 간격은 출력 작업자가 건너뛴 캡처를 보여줍니다. `output_monotonic_ns` 간격으로 출력 주기를 봅니다.
 - `states.jsonl`에서 `models`의 모델 버전과 입력 `frame_id`, `inference_issues`를 확인합니다. 기본 모드에서는 출력과 분석이 각 작업자의 최신 프레임으로 진행됩니다. `--sync`를 붙이면 한 프레임의 분석을 마친 뒤 그 프레임을 출력합니다.
-- `board-frames`의 PPM을 PC로 가져와 픽셀을 확인합니다. 모의 프레임은 2×2 RGB이며 빨강·초록·파랑과 프레임마다 값이 달라지는 픽셀로 구성됩니다. 실물 카메라에서 타이밍을 측정할 때는 `--snapshots`를 생략해 파일 쓰기의 영향을 줄일 수 있습니다.
+- `board-frames`의 PPM을 PC로 가져와 픽셀을 확인합니다. 실물 카메라에서 타이밍을 측정할 때는 `--snapshots`를 생략해 파일 쓰기의 영향을 줄일 수 있습니다.
+
+기본 실행에서 IMU는 비활성 상태이며 `UnavailableSpeed`는 새 속도 관측 없이 동작합니다. CPU 모델은 검출 상자와 분할 마스크를 반환합니다. 판정에 필요한 관측이 부족한 동안 앱은 판단불가를 표시합니다.
 
 기본 보드 설정은 호스트 단조 시계를 사용합니다. 같은 시계로 정렬한 실물 카메라 입력을 연결하면 `output_monotonic_ns - captured_at_ns`로 캡처부터 출력 어댑터까지의 시간을 계산할 수 있습니다. 실제 패널 표시 지연은 디스플레이를 연결해 따로 측정합니다.
 
 ## 녹화 파일을 카메라 입력으로 사용
-
-영상 파일을 읽을 환경을 준비합니다.
-
-```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -e '.[replay]'
-```
 
 `config.toml`의 `[adapters]`에서 카메라 값에 파일 경로를 지정합니다.
 

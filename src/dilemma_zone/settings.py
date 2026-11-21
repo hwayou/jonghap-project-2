@@ -24,7 +24,7 @@ LEGACY_ADAPTER_ROLES = {
 class AdapterSettings:
     clock: str
     camera: str
-    imu: str
+    imu: str | None
     speed: str
     traffic: str
     stopline: str
@@ -137,12 +137,18 @@ def read_settings(path: Path | None = None) -> Settings:
         if "repeat_interval_ns" in delivery
         else None
     )
+    imu_enabled = _boolean(app, "imu_enabled") if "imu_enabled" in app else True
     return Settings(
         session_id=_string(app, "session_id"),
-        imu_enabled=_boolean(app, "imu_enabled") if "imu_enabled" in app else True,
+        imu_enabled=imu_enabled,
         clock=TimePoint(clock_id=_string(clock, "id"), ns=_integer(clock, "ns")),
         adapters=AdapterSettings(
-            **{f.name: _string(adapters, f.name) for f in fields(AdapterSettings)}
+            imu=_string(adapters, "imu") if imu_enabled or "imu" in adapters else None,
+            **{
+                f.name: _string(adapters, f.name)
+                for f in fields(AdapterSettings)
+                if f.name != "imu"
+            },
         ),
         buffer=BufferSettings(
             **{f.name: _integer(buffer, f.name) for f in fields(BufferSettings)}

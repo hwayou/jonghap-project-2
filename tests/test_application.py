@@ -3,9 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError, replace
 from unittest.mock import Mock, patch
 
-from dilemma_zone.adapters.inbound.runtime import DrivingRuntime
-from dilemma_zone.adapters.outbound.deceleration import FixedDecelerationAdapter
-from dilemma_zone.adapters.simulation import (
+from simulation_fixtures import (
     InjectedConditionCalculator,
     ManualClock,
     MemoryEvidence,
@@ -17,6 +15,9 @@ from dilemma_zone.adapters.simulation import (
     injected_models,
     synthetic_observations,
 )
+
+from dilemma_zone.adapters.inbound.runtime import DrivingRuntime
+from dilemma_zone.adapters.outbound.deceleration import FixedDecelerationAdapter
 from dilemma_zone.application.driving_state import DrivingState
 from dilemma_zone.application.inference_input_buffer import InferenceInputBuffer
 from dilemma_zone.application.policies import (

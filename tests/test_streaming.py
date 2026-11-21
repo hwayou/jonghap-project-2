@@ -1,11 +1,13 @@
 import unittest
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
 
+from simulation_fixtures import InjectedModel
+
 from dilemma_zone.adapter_factory import build_adapters
 from dilemma_zone.adapters.inbound.streaming import run_frames
-from dilemma_zone.adapters.simulation import InjectedModel
 from dilemma_zone.application.ports.camera.dto import CameraFrame
 from dilemma_zone.application.ports.model_inference.dto import ModelInput
 from dilemma_zone.settings import read_settings
@@ -19,10 +21,15 @@ class StreamingTests(unittest.TestCase):
             settings,
             imu_enabled=False,
             adapters=replace(
-                settings.adapters, clock="monotonic", output="memory", evidence="none"
+                settings.adapters,
+                clock="monotonic",
+                output="simulation_fixtures:build_output",
+                evidence="none",
             ),
         )
-        self.adapters = build_adapters(self.settings)
+        resources = ExitStack()
+        self.addCleanup(resources.close)
+        self.adapters = build_adapters(self.settings, resources=resources)
         model = self.adapters.models["traffic"]
         assert isinstance(model, InjectedModel)
         self.model = model
