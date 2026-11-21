@@ -15,6 +15,29 @@ Linux 보드에 저장소를 복제하고 Python 3.12 이상을 사용합니다.
 
 기본 보드 설정은 호스트 단조 시계를 사용합니다. 같은 시계로 정렬한 실물 카메라 입력을 연결하면 `output_monotonic_ns - captured_at_ns`로 캡처부터 출력 어댑터까지의 시간을 계산할 수 있습니다. 실제 패널 표시 지연은 디스플레이를 연결해 따로 측정합니다.
 
+## 녹화 파일을 카메라 입력으로 사용
+
+재생 환경을 준비하고 보드용 설정을 복사합니다.
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -e '.[replay]'
+cp src/dilemma_zone/board.toml video.local.toml
+```
+
+복사한 설정의 `[adapters]`에서 카메라 값에 파일 경로를 지정합니다.
+
+```toml
+[adapters]
+camera = "fixtures/video/sample01.mp4"
+```
+
+파일 어댑터가 설정 파일의 디렉터리를 기준으로 경로를 해석합니다. 파일이 끝나거나 `--frames`에 도달하면 실행을 종료합니다. RGB만 있는 영상은 깊이 픽셀을 측정 불가로 제공합니다.
+
+```bash
+./run --config video.local.toml --frames 60
+```
+
 ## 카메라·모델 패키지 등록
 
 각 담당자는 맡은 어댑터의 팩터리를 Python 패키지에 등록합니다. 아래는 등록 키의 예시입니다. 각 패키지의 `pyproject.toml`에는 해당 패키지가 제공하는 키만 넣습니다.

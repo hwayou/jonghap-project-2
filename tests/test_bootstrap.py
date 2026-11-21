@@ -7,7 +7,7 @@ from importlib.metadata import EntryPoint
 from importlib.resources import files
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import create_autospec, patch
+from unittest.mock import Mock, create_autospec, patch
 
 from dilemma_zone.adapter_factory import build_adapters
 from dilemma_zone.adapter_plugins import AdapterContext
@@ -22,6 +22,7 @@ from dilemma_zone.adapters.simulation import (
 from dilemma_zone.application.ports.output.dto import OutputRequest
 from dilemma_zone.bootstrap import build_application, run_application
 from dilemma_zone.demo import run_demo
+from dilemma_zone.headless import main as headless_main
 from dilemma_zone.settings import AdapterSettings, load_settings, read_settings
 
 
@@ -129,6 +130,53 @@ class BootstrapTests(unittest.TestCase):
                     path.write_text(original.replace(old, new))
                     with self.assertRaises((ValueError, KeyError)):
                         read_settings(path)
+
+    def test_camera_file_path_replays_to_eof_without_camera_options(self) -> None:
+        original = files("dilemma_zone").joinpath("board.toml").read_text()
+        custom = original.replace(
+            'camera = "synthetic"', 'camera = "fixtures/video/sample01.mp4"'
+        )
+        capture = Mock()
+        capture.isOpened.return_value = True
+        capture.get.return_value = 30.0
+        capture.read.side_effect = [(True, object()), (True, object()), (False, None)]
+        cv2 = Mock()
+        cv2.VideoCapture.return_value = capture
+        cv2.cvtColor.return_value.shape = (2, 3, 3)
+        cv2.cvtColor.return_value.tobytes.return_value = bytes(18)
+        states, frames = io.StringIO(), io.StringIO()
+
+        with TemporaryDirectory() as directory:
+            folder = Path(directory).resolve()
+            config = folder / "video.local.toml"
+            config.write_text(custom)
+            sample = folder / "fixtures/video/sample01.mp4"
+            sample.parent.mkdir(parents=True)
+            sample.touch()
+            with (
+                patch(
+                    "dilemma_zone.adapters.outbound.video_file.import_module",
+                    return_value=cv2,
+                ),
+                redirect_stdout(states),
+                redirect_stderr(frames),
+            ):
+                self.assertEqual(
+                    headless_main(["--config", str(config), "--sync", "--frames", "4"]),
+                    0,
+                )
+            cv2.VideoCapture.assert_called_once_with(str(sample))
+
+        frame_records = [json.loads(line) for line in frames.getvalue().splitlines()]
+        state_records = [json.loads(line) for line in states.getvalue().splitlines()]
+        self.assertEqual([row["origin"] for row in frame_records], ["replay", "replay"])
+        self.assertEqual(
+            [row["frame_id"] for row in frame_records], ["frame-1", "frame-2"]
+        )
+        self.assertEqual(
+            [row["models"][0]["frame_id"] for row in state_records], ["frame-1", "frame-2"]
+        )
+        capture.release.assert_called_once_with()
 
     def test_adapter_plugins_receive_local_options_and_registered_model_id(self) -> None:
         original = files("dilemma_zone").joinpath("default.toml").read_text()

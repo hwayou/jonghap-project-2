@@ -25,6 +25,7 @@ from .adapter_plugins import AdapterContext, load_adapter_factory
 from .adapters.outbound.console import ConsoleOutput
 from .adapters.outbound.deceleration import FixedDecelerationPolicyAdapter
 from .adapters.outbound.monotonic_clock import MonotonicClock
+from .adapters.outbound.video_file import VideoFileCamera, is_video_path
 from .adapters.simulation import (
     DiscardEvidence,
     InjectedConditionCalculator,
@@ -123,13 +124,26 @@ def build_adapters(
         "memory": MemoryOutput,
         "console": ConsoleOutput,
     }
+    camera: ReadCameraFramesPort
+    if selected.camera == "synthetic":
+        camera = SyntheticCamera(clock, settings.session_id)
+    elif is_video_path(selected.camera):
+        if resources is None:
+            raise ValueError("video file camera requires a session resource stack")
+        file_camera = VideoFileCamera(
+            selected.camera,
+            clock,
+            config_dir=settings.config_dir,
+            session_id=settings.session_id,
+        )
+        resources.callback(file_camera.close)
+        camera = file_camera
+    else:
+        camera = cast(ReadCameraFramesPort, external("camera", selected.camera))
+
     return AdapterBindings(
         clock=clock,
-        camera=(
-            SyntheticCamera(clock, settings.session_id)
-            if selected.camera == "synthetic"
-            else cast(ReadCameraFramesPort, external("camera", selected.camera))
-        ),
+        camera=camera,
         imu=(
             _select(
                 "imu",

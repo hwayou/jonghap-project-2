@@ -66,7 +66,11 @@ def _capture(
     count = 0
     while not stop.is_set() and count < frame_count:
         started = monotonic()
-        for frame in camera.read_frames():
+        try:
+            frames = camera.read_frames()
+        except EOFError:
+            break
+        for frame in frames:
             if stop.is_set() or count == frame_count:
                 break
             count += 1
