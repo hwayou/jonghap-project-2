@@ -297,7 +297,7 @@ class BootstrapTests(unittest.TestCase):
 [models]
 traffic = "models/traffic/model.onnx"
 stopline = "models/stopline/model.onnx"
-speed = "models/speed/model.onnx"
+speed = ""
 
 [adapter_options.speed]
 sample_hz = 2
@@ -306,6 +306,7 @@ sample_hz = 2
 
         def build_speed(context: AdapterContext) -> ReadSpeedObservationPort:
             contexts["speed"] = context
+            assert isinstance(baseline.speed, ReadSpeedObservationPort)
             return baseline.speed
 
         def build_model(context: AdapterContext) -> ModelInferencePort:
@@ -335,12 +336,12 @@ sample_hz = 2
                 self.assertIs(adapters.speed, baseline.speed)
                 self.assertIs(adapters.output, baseline.output)
 
-            for role in ("speed", "traffic", "stopline"):
+            for role in ("traffic", "stopline"):
                 self.assertEqual(
                     contexts[role].options["model_path"],
                     str(config.parent / "models" / role / "model.onnx"),
                 )
-        self.assertEqual(contexts["speed"].options["sample_hz"], 2)
+        self.assertEqual(contexts["speed"].options, {"sample_hz": 2})
         self.assertIsNone(contexts["speed"].model_id)
 
     def test_missing_configuration_file_reports_a_cli_error(self) -> None:

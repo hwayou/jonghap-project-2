@@ -15,12 +15,13 @@ class ConsoleOutput:
             if decision is not None and decision.request is not None
             else None
         )
-        speed = state.hardware.speed
+        speed = state.observations.speed
         receipt = state.notification_delivery
         print(
             json.dumps(
                 {
                     "origin": speed.meta.origin if speed is not None else None,
+                    "speed_mps": speed.value if speed is not None else None,
                     "algorithm": result.algorithm_version
                     if result is not None
                     else None,

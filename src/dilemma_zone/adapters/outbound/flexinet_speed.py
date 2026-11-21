@@ -1,0 +1,51 @@
+"""FlexiNet nuImages L1으로 2 Hz 영상 구간의 중심 시각 속력을 추정한다."""
+
+from dataclasses import replace
+from importlib import import_module
+
+from dilemma_zone.adapter_plugins import AdapterContext
+from dilemma_zone.application.ports.common.dto import Observation
+from dilemma_zone.application.ports.speed.dto import (
+    SpeedEstimationInput,
+    SpeedWindowSpec,
+)
+
+from .onnx_bundle import cpu_session, model_path
+
+
+class FlexiNetSpeed:
+    window = SpeedWindowSpec(radius=6, period_ns=500_000_000)
+
+    def __init__(self, context: AdapterContext) -> None:
+        self._clock = context.clock
+        path = model_path(context)
+        self._provider = f"flexinet-{path.stem}"
+        self._session = cpu_session(path)
+        (model_input,) = self._session.get_inputs()
+        if list(model_input.shape[1:]) != [13, 1, 64, 64]:
+            raise ValueError("expected FlexiNet input [batch, 13, 1, 64, 64]")
+        self._input_name = model_input.name
+        self._image = import_module("PIL.Image")
+        self._np = import_module("numpy")
+
+    def estimate_speed(self, request: SpeedEstimationInput) -> Observation[float]:
+        samples = []
+        for frame in request.frames:
+            rgb = frame.rgb
+            if rgb.encoding != "rgb8":
+                raise ValueError(f"expected rgb8, got {rgb.encoding}")
+            image = self._image.frombytes("RGB", (rgb.width, rgb.height), rgb.data)
+            gray = image.convert("L").resize((64, 64), self._image.Resampling.BILINEAR)
+            samples.append(self._np.asarray(gray, dtype=self._np.float32) / 127.5 - 1)
+        tensor = self._np.stack(samples)[None, :, None]
+        (output,) = self._session.run(None, {self._input_name: tensor})
+        meta = request.reference_frame.meta
+        return Observation(
+            value=float(output.item()),
+            meta=replace(
+                meta,
+                provider_id=self._provider,
+                record_id=f"speed-{meta.record_id}",
+                received_at=self._clock.now(),
+            ),
+        )

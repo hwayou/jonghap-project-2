@@ -1,5 +1,6 @@
 """UC-01A: acquisition never waits for a model or changes perception state."""
 
+from collections.abc import Callable
 from threading import RLock
 
 from dilemma_zone.application.driving_state import DrivingState
@@ -50,8 +51,9 @@ class CollectHardwareService(CollectHardwarePort):
         app_clock: ClockPort,
         camera_reader: ReadCameraFramesPort,
         imu_reader: ReadImuSamplesPort | None,
-        vehicle_speed_reader: ReadSpeedObservationPort,
+        vehicle_speed_reader: ReadSpeedObservationPort | None,
         evidence_recorder: EvidencePort,
+        on_camera_frame: Callable[[CameraFrame], None] | None = None,
     ) -> None:
         if state_store.snapshot().session_id != inference_input_buffer.session_id:
             raise ValueError("state and input buffer must use the same session")
@@ -62,9 +64,10 @@ class CollectHardwareService(CollectHardwarePort):
         self.imu_reader = imu_reader
         self.vehicle_speed_reader = vehicle_speed_reader
         self.evidence_recorder = evidence_recorder
+        self.on_camera_frame = on_camera_frame
         self._collection_lock = RLock()
 
-    def collect(self) -> DrivingState:
+    def collect(self, frames: tuple[CameraFrame, ...] | None = None) -> DrivingState:
         """데이터를 수집하고 버퍼·주행상태·처리 기록에 반영한다.
 
         1. RGB·depth 프레임 수집
@@ -78,7 +81,11 @@ class CollectHardwareService(CollectHardwarePort):
             previous_speed = self.state_store.snapshot().hardware.speed
             issues: list[Issue] = []
 
-            frames = self._read_camera_frames(issues)
+            if frames is None:
+                frames = self._read_camera_frames(issues)
+                if self.on_camera_frame is not None:
+                    for frame in frames:
+                        self.on_camera_frame(frame)
             imu_samples = self._read_imu_samples(issues)
             speed = self._read_speed(previous_speed, issues)
             collected_at = self.app_clock.now()
@@ -124,6 +131,8 @@ class CollectHardwareService(CollectHardwarePort):
         self, previous: Observation[float] | None, issues: list[Issue]
     ) -> Observation[float] | None:
         try:
+            if self.vehicle_speed_reader is None:
+                return None
             current = self.vehicle_speed_reader.read_speed()
             if current is None:
                 return previous

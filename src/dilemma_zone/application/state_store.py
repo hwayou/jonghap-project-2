@@ -21,7 +21,6 @@ from .driving_state import (
     DilemmaZoneDecision,
     DrivingState,
     HardwareState,
-    PerceptionState,
 )
 
 
@@ -104,7 +103,8 @@ class DrivingStateStore:
             self._publish(
                 replace(
                     s,
-                    perception=PerceptionState(
+                    perception=replace(
+                        s.perception,
                         observations=observations,
                         results=results,
                         input_sequence=input_sequence,
@@ -115,6 +115,19 @@ class DrivingStateStore:
                 )
             )
             return True
+
+    def publish_estimated_speed(
+        self, speed: Observation[float], at: TimePoint
+    ) -> DrivingState:
+        with self._lock:
+            state = self._state
+            perception = replace(
+                state.perception,
+                estimated_speed=speed,
+                version=state.perception.version + 1,
+                updated_at=at,
+            )
+            return self._publish(replace(state, perception=perception))
 
     def publish_decision(self, decision: DilemmaZoneDecision) -> bool:
         """판정을 저장하면 True를 반환한다.

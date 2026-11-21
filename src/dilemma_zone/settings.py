@@ -69,7 +69,7 @@ def _section(data: Mapping[str, object], name: str) -> Mapping[str, object]:
 
 def _normalize_adapter_roles(values: Mapping[str, object]) -> Mapping[str, object]:
     normalized = dict(values)
-    for role, legacy in LEGACY_ADAPTER_ROLES.items():
+    for role, legacy in (LEGACY_ADAPTER_ROLES | {"speed": "speed_estimator"}).items():
         if legacy in normalized:
             if role in normalized:
                 raise ValueError(f"use only {role!r} for the {legacy!r} role")
@@ -128,10 +128,15 @@ def read_settings(path: Path | None = None) -> Settings:
     unknown_roles = adapter_options.keys() - {f.name for f in fields(AdapterSettings)}
     if unknown_roles:
         raise ValueError(f"unsupported adapter_options roles: {sorted(unknown_roles)}")
-    model_paths = _section(data, "models") if "models" in data else {}
-    unknown_models = model_paths.keys() - {*MODEL_ROLES, "speed"}
+    models = _section(data, "models") if "models" in data else {}
+    unknown_models = models.keys() - {*MODEL_ROLES, "speed"}
     if unknown_models:
         raise ValueError(f"unsupported models: {sorted(unknown_models)}")
+    model_paths = {}
+    for name, value in models.items():
+        if name == "speed" and isinstance(value, str) and not value.strip():
+            continue
+        model_paths[name] = Path(_string(models, name)).expanduser()
     interval = (
         _integer(delivery, "repeat_interval_ns")
         if "repeat_interval_ns" in delivery
@@ -172,9 +177,7 @@ def read_settings(path: Path | None = None) -> Settings:
         adapter_options={
             role: _section(adapter_options, role) for role in adapter_options
         },
-        model_paths={
-            name: Path(_string(model_paths, name)).expanduser() for name in model_paths
-        },
+        model_paths=model_paths,
     )
 
 

@@ -33,6 +33,7 @@ class HardwareState:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class PerceptionState:
+    estimated_speed: Observation[float] | None = None
     observations: PerceptionObservations = field(default_factory=PerceptionObservations)
     results: tuple[ModelResult, ...] = ()
     input_sequence: int = 0
@@ -79,7 +80,7 @@ class DrivingState:
     def observations(self) -> DrivingObservations:
         p = self.perception.observations
         return DrivingObservations(
-            speed=self.hardware.speed,
+            speed=self.perception.estimated_speed or self.hardware.speed,
             direction=p.direction,
             signal=p.signal,
             timing=p.timing,

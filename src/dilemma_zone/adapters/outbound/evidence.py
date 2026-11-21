@@ -76,19 +76,30 @@ class JsonlEvidence:
         }
         if record.operation == "collect":
             payload["hardware"] = asdict(state.hardware)
+        elif (
+            record.operation == "estimate_speed"
+            and state.perception.estimated_speed is not None
+        ):
+            payload["speed"] = asdict(state.perception.estimated_speed)
         elif record.operation == "infer":
             payload["observations"] = asdict(state.observations)
-            payload["models"] = [_model_record(result) for result in state.perception.results]
+            payload["models"] = [
+                _model_record(result) for result in state.perception.results
+            ]
         elif decision is not None:
             payload["decision"] = {
                 "observation_version": decision.observation_version,
                 "yellow_event_id": decision.yellow_event_id,
                 "judgement": decision.judgement,
                 "notification": decision.notification,
-                "result": asdict(decision.result) if decision.result is not None else None,
+                "result": asdict(decision.result)
+                if decision.result is not None
+                else None,
                 "issues": [asdict(issue) for issue in decision.issues],
             }
-        line = json.dumps(_valid_json_value(payload), ensure_ascii=False, allow_nan=False)
+        line = json.dumps(
+            _valid_json_value(payload), ensure_ascii=False, allow_nan=False
+        )
         with self._lock:
             self._stream.write(line + "\n")
 

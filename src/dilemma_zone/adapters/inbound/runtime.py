@@ -5,6 +5,7 @@ from dilemma_zone.application.ports.inbound import (
     CollectHardwarePort,
     DecideDilemmaZonePort,
     DeliverNotificationPort,
+    EstimateVideoSpeedPort,
     InferModelsPort,
     OutputDrivingStatePort,
 )
@@ -21,12 +22,14 @@ class DrivingRuntime:
         decider: DecideDilemmaZonePort,
         notifier: DeliverNotificationPort,
         output: OutputDrivingStatePort,
+        speed_estimation: EstimateVideoSpeedPort | None = None,
     ) -> None:
         self.collector = collector
         self.inferencer = inferencer
         self.decider = decider
         self.notifier = notifier
         self.output = output
+        self.speed_estimation = speed_estimation
 
     def collect_hardware(self) -> DrivingState:
         """모델 실행과 독립적으로 센서 입력을 한 번 수집한다."""
@@ -38,7 +41,16 @@ class DrivingRuntime:
     def run_once(self) -> None:
         """수집, 추론, 판정, 알림, 출력을 차례로 한 번씩 실행한다."""
         self.collect_hardware()
+        if self.speed_estimation is not None:
+            self.speed_estimation.estimate_latest()
+        self.analyze_collected()
+
+    def analyze_collected(self) -> None:
+        """수집이 끝난 입력으로 인식·판정·알림·출력을 실행한다."""
         self.infer_models()
+        self.decide_and_output()
+
+    def decide_and_output(self) -> None:
         self.decider.decide()
         self.notifier.deliver()
         self.output.output()

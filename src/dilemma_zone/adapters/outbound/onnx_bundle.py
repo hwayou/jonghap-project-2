@@ -10,29 +10,37 @@ from dilemma_zone.adapter_plugins import AdapterContext
 from dilemma_zone.application.ports.model_inference.dto import ModelInput
 
 
-def load_bundle(
-    context: AdapterContext, helper: str
-) -> tuple[Any, ModuleType, str]:
+def model_path(context: AdapterContext) -> Path:
     model = context.options.get("model_path")
     if not isinstance(model, str) or not model.strip():
         raise ValueError(f"[models].{context.model_id}에 ONNX 경로가 필요합니다")
     path = context.config_dir / Path(model).expanduser()
     if not path.is_file():
         raise FileNotFoundError(f"ONNX 파일을 찾을 수 없습니다: {path}")
+    return path
+
+
+def cpu_session(path: Path) -> Any:
+    ort = import_module("onnxruntime")
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 2
+    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    return ort.InferenceSession(
+        str(path), sess_options=options, providers=["CPUExecutionProvider"]
+    )
+
+
+def load_bundle(
+    context: AdapterContext, helper: str
+) -> tuple[Any, ModuleType, str]:
+    path = model_path(context)
     helper_path = path.parent.parent / f"{helper}.py"
     spec = spec_from_file_location(helper, helper_path)
     if spec is None or spec.loader is None:
         raise ValueError(f"모델 전·후처리를 불러올 수 없습니다: {helper_path}")
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
-    ort = import_module("onnxruntime")
-    options = ort.SessionOptions()
-    options.intra_op_num_threads = 2
-    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
-    session = ort.InferenceSession(
-        str(path), sess_options=options, providers=["CPUExecutionProvider"]
-    )
-    return session, module, f"{path.stem}-onnx-cpu"
+    return cpu_session(path), module, f"{path.stem}-onnx-cpu"
 
 
 def rgb_image(request: ModelInput) -> Any:

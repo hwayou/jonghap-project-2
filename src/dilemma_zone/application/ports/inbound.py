@@ -3,6 +3,7 @@
 from typing import Protocol
 
 from dilemma_zone.application.driving_state import DrivingState
+from dilemma_zone.application.ports.camera.dto import CameraFrame
 from dilemma_zone.application.ports.common.dto import DeliveryReceipt
 
 
@@ -12,7 +13,9 @@ class CollectHardwarePort(Protocol):
     모델 실행과 독립적으로 호출할 수 있다. 수집 후의 주행상태를 반환한다.
     """
 
-    def collect(self) -> DrivingState: ...
+    def collect(self, frames: tuple[CameraFrame, ...] | None = None) -> DrivingState:
+        """frames가 주어지면 스트리밍 루프가 이미 캡처한 프레임을 사용한다."""
+        ...
 
 
 class InferModelsPort(Protocol):
@@ -22,6 +25,16 @@ class InferModelsPort(Protocol):
     """
 
     def infer(self) -> DrivingState: ...
+
+
+class EstimateVideoSpeedPort(Protocol):
+    """캡처와 독립적으로 준비된 영상 구간의 속도를 갱신한다."""
+
+    def offer(self, frame: CameraFrame) -> None: ...
+
+    def estimate_latest(self) -> bool:
+        """새 구간의 추정 결과를 상태에 반영했으면 True를 반환한다."""
+        ...
 
 
 class DecideDilemmaZonePort(Protocol):

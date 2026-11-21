@@ -19,7 +19,10 @@ from dilemma_zone.application.ports.imu.port import ReadImuSamplesPort
 from dilemma_zone.application.ports.model_inference.port import ModelInferencePort
 from dilemma_zone.application.ports.notification.port import NotificationPort
 from dilemma_zone.application.ports.output.port import OutputPort
-from dilemma_zone.application.ports.speed.port import ReadSpeedObservationPort
+from dilemma_zone.application.ports.speed.port import (
+    EstimateSpeedPort,
+    ReadSpeedObservationPort,
+)
 
 from .adapter_plugins import AdapterContext, load_adapter_factory
 from .adapters.outbound.console import ConsoleOutput
@@ -28,7 +31,6 @@ from .adapters.outbound.evidence import DiscardEvidence
 from .adapters.outbound.kinematic import KinematicConditions
 from .adapters.outbound.monotonic_clock import MonotonicClock
 from .adapters.outbound.notification import DiscardNotifications
-from .adapters.outbound.speed import UnavailableSpeed
 from .adapters.outbound.video_file import VideoFileCamera, is_video_path
 from .settings import MODEL_ROLES, Settings
 
@@ -57,7 +59,7 @@ class AdapterBindings:
     clock: ClockPort
     camera: ReadCameraFramesPort
     imu: ReadImuSamplesPort | None
-    speed: ReadSpeedObservationPort
+    speed: ReadSpeedObservationPort | EstimateSpeedPort
     models: Mapping[str, ModelInferencePort]
     algorithm: CalculateDilemmaZoneConditionsPort
     deceleration: ReadDecelerationValuePort
@@ -93,11 +95,16 @@ def build_adapters(
     def external(role: str, adapter_id: str) -> object:
         factory = load_adapter_factory(role, adapter_id)
         if resources is None:
-            raise ValueError(f"external {role} adapter requires a session resource stack")
+            raise ValueError(
+                f"external {role} adapter requires a session resource stack"
+            )
         options = dict(settings.adapter_options.get(role, {}))
         model_path = settings.model_paths.get(role)
+        video_speed = role == "speed" and model_path is not None
         if model_path is not None:
             options["model_path"] = str(settings.config_dir / model_path)
+        elif role == "speed":
+            options.pop("model_path", None)
         adapter = factory(
             AdapterContext(
                 session_id=settings.session_id,
@@ -105,10 +112,10 @@ def build_adapters(
                 config_dir=settings.config_dir,
                 options=options,
                 resources=resources,
-                model_id=role if role in MODEL_ROLES else None,
+                model_id=role if role in MODEL_ROLES or video_speed else None,
             ),
         )
-        method = PORT_METHODS[role]
+        method = "estimate_speed" if video_speed else PORT_METHODS[role]
         if not callable(getattr(adapter, method, None)):
             raise TypeError(f"adapter {role}.{adapter_id} must implement {method}()")
         return adapter
@@ -120,7 +127,9 @@ def build_adapters(
 
     clock = select(
         "clock",
-        _builtin(MonotonicClock, lambda: MonotonicClock(settings.clock.clock_id), "monotonic"),
+        _builtin(
+            MonotonicClock, lambda: MonotonicClock(settings.clock.clock_id), "monotonic"
+        ),
     )
 
     camera: ReadCameraFramesPort
@@ -143,11 +152,22 @@ def build_adapters(
         if selected.imu is None:
             raise ValueError("IMU is enabled but no IMU adapter was selected")
         imu = cast(ReadImuSamplesPort, external("imu", selected.imu))
+
+    speed_factory = selected.speed
+    # 구 설정의 기본 구현 경로도 [models].speed 하나로 전환할 수 있다.
+    if speed_factory in (
+        "dilemma_zone.adapters.outbound.speed:UnavailableSpeed",
+        "dilemma_zone.adapters.outbound.flexinet_speed:FlexiNetSpeed",
+    ):
+        speed_factory = "dilemma_zone.adapters.outbound.speed:build_speed"
     return AdapterBindings(
         clock=clock,
         camera=camera,
         imu=imu,
-        speed=select("speed", _builtin(UnavailableSpeed, UnavailableSpeed)),
+        speed=cast(
+            ReadSpeedObservationPort | EstimateSpeedPort,
+            external("speed", speed_factory),
+        ),
         models={
             role: cast(ModelInferencePort, external(role, getattr(selected, role)))
             for role in MODEL_ROLES
@@ -156,7 +176,8 @@ def build_adapters(
             "algorithm", _builtin(KinematicConditions, KinematicConditions)
         ),
         deceleration=select(
-            "deceleration", _builtin(FixedDecelerationAdapter, FixedDecelerationAdapter, "fixed")
+            "deceleration",
+            _builtin(FixedDecelerationAdapter, FixedDecelerationAdapter, "fixed"),
         ),
         notification=select(
             "notification",
