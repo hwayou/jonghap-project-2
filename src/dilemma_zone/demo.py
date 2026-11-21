@@ -1,5 +1,7 @@
 """정지·통과 가능 여부의 네 가지 조합으로 판정과 알림을 시연한다."""
 
+from contextlib import ExitStack
+
 from .adapter_factory import build_adapters
 from .adapters.simulation import InjectedConditionCalculator
 from .bootstrap import Application, build_application, run_application
@@ -19,11 +21,12 @@ def run_demo(app: Application, algorithm: InjectedConditionCalculator) -> None:
 
 def main() -> None:
     settings = load_settings()
-    adapters = build_adapters(settings)
-    if not isinstance(adapters.algorithm, InjectedConditionCalculator):
-        raise ValueError("the four-case demo requires the injected algorithm adapter")
-    app = build_application(adapters, settings)
-    run_demo(app, adapters.algorithm)
+    with ExitStack() as resources:
+        adapters = build_adapters(settings, resources=resources)
+        if not isinstance(adapters.algorithm, InjectedConditionCalculator):
+            raise ValueError("the four-case demo requires the injected algorithm adapter")
+        app = build_application(adapters, settings)
+        run_demo(app, adapters.algorithm)
 
 
 if __name__ == "__main__":

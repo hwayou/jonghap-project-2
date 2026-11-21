@@ -1,19 +1,22 @@
 import io
 import json
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from dataclasses import fields, replace
 from importlib.resources import files
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from dilemma_zone.adapter_factory import build_adapters
+from dilemma_zone.adapter_plugins import AdapterContext
 from dilemma_zone.adapters.outbound.console import ConsoleOutput
 from dilemma_zone.adapters.outbound.deceleration import FixedDecelerationPolicyAdapter
 from dilemma_zone.adapters.simulation import (
     InjectedConditionCalculator,
     InjectedModel,
     MemoryOutput,
+    SyntheticCamera,
 )
 from dilemma_zone.application.ports.output.dto import OutputRequest
 from dilemma_zone.bootstrap import build_application, run_application
@@ -125,6 +128,53 @@ class BootstrapTests(unittest.TestCase):
                     path.write_text(original.replace(old, new))
                     with self.assertRaises((ValueError, KeyError)):
                         read_settings(path)
+
+    def test_adapter_plugins_receive_local_options_and_registered_model_id(self) -> None:
+        original = files("dilemma_zone").joinpath("default.toml").read_text()
+        custom = original.replace('camera = "synthetic"', 'camera = "board"')
+        custom = custom.replace('model_2 = "injected"', 'model_2 = "stopline"')
+        custom += '\n[adapter_options.model_2]\nweights = "models/local.onnx"\n'
+        closed = []
+
+        def camera(context: AdapterContext) -> SyntheticCamera:
+            self.assertIsNone(context.model_id)
+            context.resources.callback(closed.append, "camera")
+            return SyntheticCamera(context.clock, context.session_id)
+
+        def stopline(context: AdapterContext) -> InjectedModel:
+            self.assertEqual(context.model_id, "model-2")
+            self.assertEqual(context.config_dir, path.parent.resolve())
+            self.assertEqual(context.options, {"weights": "models/local.onnx"})
+            context.resources.callback(closed.append, "stopline")
+            model = baseline.models["model-2"]
+            assert isinstance(model, InjectedModel)
+            return model
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "app.local.toml"
+            path.write_text(custom)
+            baseline = build_adapters(read_settings())
+            with (
+                patch("dilemma_zone.adapter_plugins.entry_points") as discover,
+                ExitStack() as resources,
+                redirect_stdout(io.StringIO()),
+            ):
+                factories = {"camera.board": camera, "model_2.stopline": stopline}
+
+                def selected_entry_point(*, group, name):
+                    self.assertEqual(group, "dilemma_zone.adapters")
+                    entry = unittest.mock.Mock()
+                    entry.load.return_value = factories[name]
+                    return (entry,)
+
+                discover.side_effect = selected_entry_point
+                settings = read_settings(path)
+                app = build_application(
+                    build_adapters(settings, resources=resources), settings
+                )
+                run_application(app)
+                self.assertEqual(len(app.store.snapshot().perception.results), 2)
+        self.assertEqual(closed, ["stopline", "camera"])
 
     def test_missing_configuration_file_reports_a_cli_error(self) -> None:
         error = io.StringIO()

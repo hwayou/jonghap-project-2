@@ -1,5 +1,6 @@
 """설정에 맞는 어댑터와 유스케이스를 연결하고 앱을 한 차례 실행한다."""
 
+from contextlib import ExitStack
 from dataclasses import dataclass
 
 from dilemma_zone.application.state_store import DrivingStateStore
@@ -18,9 +19,10 @@ from .settings import Settings, load_settings
 
 def main() -> None:
     settings = load_settings()
-    adapters = build_adapters(settings)
-    app = build_application(adapters, settings)
-    run_application(app)
+    with ExitStack() as resources:
+        adapters = build_adapters(settings, resources=resources)
+        app = build_application(adapters, settings)
+        run_application(app)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

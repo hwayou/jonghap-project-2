@@ -3,7 +3,7 @@
 import argparse
 import tomllib
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from importlib.resources import files
 from pathlib import Path
 from typing import cast
@@ -50,6 +50,8 @@ class Settings:
     deceleration_policy: DecelerationPolicy
     delivery: DeliveryPolicy
     imu_enabled: bool = True
+    config_dir: Path = field(default_factory=Path.cwd)
+    adapter_options: Mapping[str, Mapping[str, object]] = field(default_factory=dict)
 
 
 def _section(data: Mapping[str, object], name: str) -> Mapping[str, object]:
@@ -105,6 +107,12 @@ def read_settings(path: Path | None = None) -> Settings:
     if "deceleration_mps2" in parameters:
         raise ValueError("move parameters.deceleration_mps2 to [deceleration_policy]")
     delivery = _section(data, "delivery")
+    adapter_options = (
+        _section(data, "adapter_options") if "adapter_options" in data else {}
+    )
+    unknown_roles = adapter_options.keys() - {"camera", "model_1", "model_2"}
+    if unknown_roles:
+        raise ValueError(f"unsupported adapter_options roles: {sorted(unknown_roles)}")
     interval = (
         _integer(delivery, "repeat_interval_ns")
         if "repeat_interval_ns" in delivery
@@ -141,6 +149,10 @@ def read_settings(path: Path | None = None) -> Settings:
             deceleration_mps2=_number(deceleration, "deceleration_mps2"),
         ),
         delivery=DeliveryPolicy(repeat_interval_ns=interval),
+        config_dir=path.resolve().parent if path is not None else Path.cwd(),
+        adapter_options={
+            role: _section(adapter_options, role) for role in adapter_options
+        },
     )
 
 

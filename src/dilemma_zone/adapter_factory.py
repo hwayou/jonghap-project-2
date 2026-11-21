@@ -1,8 +1,10 @@
 """시작 설정에 따라 각 포트의 어댑터를 선택한다."""
 
 from collections.abc import Callable, Mapping
+from contextlib import ExitStack
 from dataclasses import dataclass
 from functools import cache
+from typing import cast
 
 from dilemma_zone.application.ports.camera.port import ReadCameraFramesPort
 from dilemma_zone.application.ports.clock.port import ClockPort
@@ -19,6 +21,7 @@ from dilemma_zone.application.ports.notification.port import NotificationPort
 from dilemma_zone.application.ports.output.port import OutputPort
 from dilemma_zone.application.ports.speed.port import ReadSpeedObservationPort
 
+from .adapter_plugins import AdapterContext, load_adapter_factory
 from .adapters.outbound.console import ConsoleOutput
 from .adapters.outbound.deceleration import FixedDecelerationPolicyAdapter
 from .adapters.simulation import (
@@ -64,12 +67,33 @@ def _select[T](role: str, name: str, factories: Mapping[str, Callable[[], T]]) -
     return factories[name]()
 
 
-def build_adapters(settings: Settings) -> AdapterBindings:
+def build_adapters(
+    settings: Settings, *, resources: ExitStack | None = None
+) -> AdapterBindings:
     """설정에서 지정한 어댑터를 생성한다. 지원하지 않는 이름이면 ValueError를 일으킨다."""
     selected = settings.adapters
     clock: ClockPort = _select(
         "clock", selected.clock, {"manual": lambda: ManualClock(settings.clock)}
     )
+
+    def external(role: str, adapter_id: str, model_id: str | None = None) -> object:
+        factory = load_adapter_factory(role, adapter_id)
+        if resources is None:
+            raise ValueError(f"external {role} adapter requires a session resource stack")
+        adapter = factory(
+            AdapterContext(
+                session_id=settings.session_id,
+                clock=clock,
+                config_dir=settings.config_dir,
+                options=settings.adapter_options.get(role, {}),
+                resources=resources,
+                model_id=model_id,
+            ),
+        )
+        method = "read_frames" if model_id is None else "infer"
+        if not callable(getattr(adapter, method, None)):
+            raise TypeError(f"adapter {role}.{adapter_id} must implement {method}()")
+        return adapter
 
     # 속도 어댑터와 두 시험용 모델이 같은 주행 상황을 읽도록 한다.
     @cache
@@ -91,12 +115,10 @@ def build_adapters(settings: Settings) -> AdapterBindings:
     }
     return AdapterBindings(
         clock=clock,
-        camera=_select(
-            "camera",
-            selected.camera,
-            {
-                "synthetic": lambda: SyntheticCamera(clock, settings.session_id),
-            },
+        camera=(
+            SyntheticCamera(clock, settings.session_id)
+            if selected.camera == "synthetic"
+            else cast(ReadCameraFramesPort, external("camera", selected.camera))
         ),
         imu=(
             _select(
@@ -109,20 +131,15 @@ def build_adapters(settings: Settings) -> AdapterBindings:
         ),
         speed=_select("speed", selected.speed, {"replay": source}),
         models={
-            "model-1": _select(
-                "model_1",
-                selected.model_1,
-                {
-                    "injected": lambda: models()["model-1"],
-                },
-            ),
-            "model-2": _select(
-                "model_2",
-                selected.model_2,
-                {
-                    "injected": lambda: models()["model-2"],
-                },
-            ),
+            model_id: (
+                models()[model_id]
+                if adapter_id == "injected"
+                else cast(ModelInferencePort, external(role, adapter_id, model_id))
+            )
+            for model_id, role, adapter_id in (
+                ("model-1", "model_1", selected.model_1),
+                ("model-2", "model_2", selected.model_2),
+            )
         },
         algorithm=_select(
             "algorithm",
