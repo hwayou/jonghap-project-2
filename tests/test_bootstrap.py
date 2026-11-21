@@ -3,10 +3,11 @@ import json
 import unittest
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from dataclasses import fields, replace
+from importlib.metadata import EntryPoint
 from importlib.resources import files
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import create_autospec, patch
 
 from dilemma_zone.adapter_factory import build_adapters
 from dilemma_zone.adapter_plugins import AdapterContext
@@ -134,7 +135,7 @@ class BootstrapTests(unittest.TestCase):
         custom = original.replace('camera = "synthetic"', 'camera = "board"')
         custom = custom.replace('model_2 = "injected"', 'model_2 = "stopline"')
         custom += '\n[adapter_options.model_2]\nweights = "models/local.onnx"\n'
-        closed = []
+        closed: list[str] = []
 
         def camera(context: AdapterContext) -> SyntheticCamera:
             self.assertIsNone(context.model_id)
@@ -161,9 +162,11 @@ class BootstrapTests(unittest.TestCase):
             ):
                 factories = {"camera.board": camera, "model_2.stopline": stopline}
 
-                def selected_entry_point(*, group, name):
+                def selected_entry_point(
+                    *, group: str, name: str
+                ) -> tuple[EntryPoint, ...]:
                     self.assertEqual(group, "dilemma_zone.adapters")
-                    entry = unittest.mock.Mock()
+                    entry = create_autospec(EntryPoint, instance=True)
                     entry.load.return_value = factories[name]
                     return (entry,)
 

@@ -5,6 +5,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 from importlib.metadata import entry_points
 from pathlib import Path
+from typing import cast
 
 from .application.ports.clock.port import ClockPort
 
@@ -32,4 +33,4 @@ def load_adapter_factory(
     factory = next(iter(matches)).load()
     if not callable(factory):
         raise TypeError(f"adapter entry point {name!r} must be a factory")
-    return factory
+    return cast(Callable[[AdapterContext], object], factory)
