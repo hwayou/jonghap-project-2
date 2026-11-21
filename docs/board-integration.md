@@ -3,7 +3,7 @@
 ## 디스플레이 없이 확인
 
 Linux 보드에 저장소를 복제하고 Python 3.12 이상을 사용합니다. 저장소 루트의 `./run`은
-[board.toml](../src/dilemma_zone/board.toml)의 모의 RGB·depth와 주입 모델·판정 결과로 실행됩니다.
+[config.toml](../config.toml)에 지정한 어댑터를 사용합니다. 처음에는 모의 RGB·depth와 주입 모델·판정 결과가 선택돼 있습니다.
 
 ```bash
 ./run --frames 12 --fps 30 --snapshots board-frames > states.jsonl 2> frames.jsonl
@@ -17,15 +17,14 @@ Linux 보드에 저장소를 복제하고 Python 3.12 이상을 사용합니다.
 
 ## 녹화 파일을 카메라 입력으로 사용
 
-재생 환경을 준비하고 보드용 설정을 복사합니다.
+영상 파일을 읽을 환경을 준비합니다.
 
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -e '.[replay]'
-cp src/dilemma_zone/board.toml video.local.toml
 ```
 
-복사한 설정의 `[adapters]`에서 카메라 값에 파일 경로를 지정합니다.
+`config.toml`의 `[adapters]`에서 카메라 값에 파일 경로를 지정합니다.
 
 ```toml
 [adapters]
@@ -35,7 +34,7 @@ camera = "fixtures/video/sample01.mp4"
 파일 어댑터가 설정 파일의 디렉터리를 기준으로 경로를 해석합니다. 파일이 끝나거나 `--frames`에 도달하면 실행을 종료합니다. RGB만 있는 영상은 깊이 픽셀을 측정 불가로 제공합니다.
 
 ```bash
-./run --config video.local.toml --frames 60
+./run --frames 60
 ```
 
 ## 카메라·모델 패키지 등록
@@ -60,13 +59,7 @@ camera = "fixtures/video/sample01.mp4"
 
 ## 보드 로컬 설정
 
-각 어댑터를 `./run`과 같은 Python 환경에 설치합니다. 저장소 루트에서 다음과 같이 설정을 복사합니다.
-
-```bash
-cp src/dilemma_zone/board.toml app.local.toml
-```
-
-`app.local.toml`의 기존 `[adapters]`에서 설치한 역할의 값만 바꿉니다. 예를 들어 `camera = "board"`를 먼저 검증하고, 신호등은 `model_1 = "traffic"`으로 연결합니다. 각 역할의 파일·장치 옵션은 파일 끝에 넣습니다.
+각 어댑터를 `./run`과 같은 Python 환경에 설치합니다. `config.toml`의 `[adapters]`에서 해당 역할에 설치한 어댑터를 지정합니다. 예를 들어 `camera = "board"`를 먼저 검증하고, 신호등은 `model_1 = "traffic"`으로 연결합니다. 다음처럼 각 역할의 파일·장치 옵션을 같은 파일에 넣습니다.
 
 ```toml
 [adapter_options.camera]
@@ -79,10 +72,10 @@ model_path = "models/traffic/model.onnx"
 model_path = "models/stopline/model.onnx"
 ```
 
-옵션 이름은 각 어댑터가 정합니다. 팩터리는 `context.options`에서 값을 읽고, 상대 경로는 `context.config_dir`를 기준으로 해석합니다. `app.local.toml`과 루트의 `.local-models/`는 Git이 무시합니다. 가중치 파일을 `.local-models/`에 두면 설정에도 같은 상대 경로를 적습니다.
+옵션 이름은 각 어댑터가 정합니다. 팩터리는 `context.options`에서 값을 읽고, 상대 경로는 `context.config_dir`를 기준으로 해석합니다.
 
 ```bash
-./run --config app.local.toml --frames 60 > states.jsonl 2> frames.jsonl
+./run --frames 60 > states.jsonl 2> frames.jsonl
 ```
 
 어댑터를 하나씩 활성화하고, 담당자가 입력 장치·모델 버전·프레임 로그와 보드 실행 결과를 PR에 기록합니다.

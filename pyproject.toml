@@ -15,9 +15,6 @@ replay = ["opencv-python-headless"]
 [tool.setuptools.packages.find]
 where = ["src"]
 
-[tool.setuptools.package-data]
-dilemma_zone = ["default.toml", "board.toml"]
-
 [tool.ruff]
 target-version = "py312"
 

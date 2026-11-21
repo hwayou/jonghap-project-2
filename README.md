@@ -24,7 +24,7 @@
 | [adapters/inbound/runtime.py](src/dilemma_zone/adapters/inbound/runtime.py) | 수집·추론의 별도 실행 진입점과 순차 데모 실행 |
 | [adapters/outbound/](src/dilemma_zone/adapters/outbound/) | 실제 관측·알고리즘·장치 어댑터를 추가할 위치 |
 | [adapters/simulation.py](src/dilemma_zone/adapters/simulation.py) | 시험 입력·시각·판정 결과 주입, 메모리 알림·출력·근거 어댑터 |
-| [settings.py](src/dilemma_zone/settings.py), [default.toml](src/dilemma_zone/default.toml) | TOML 설정 로드와 시험용 기본 설정 |
+| [settings.py](src/dilemma_zone/settings.py), [config.toml](config.toml) | 앱 실행 설정 로드와 어댑터 선택 |
 | [adapter_factory.py](src/dilemma_zone/adapter_factory.py) | 설정 이름으로 포트별 어댑터 생성, `AdapterBindings`로 전달 |
 | [bootstrap.py](src/dilemma_zone/bootstrap.py) | 설정 로드 → 어댑터 선택 → 공통 앱 조립 → 한 번 실행 |
 | [demo.py](src/dilemma_zone/demo.py) | 공통 앱 조립을 사용해 네 판정 조합 실행 |
@@ -55,14 +55,11 @@
 
 ### 실행과 검증
 
-Python 3.12 이상을 사용합니다. 앱과 unittest 실행에는 외부 패키지가 필요하지 않습니다.
+Python 3.12 이상을 사용합니다. 합성 입력으로 실행하거나 unittest를 돌릴 때는 Python 표준 라이브러리만 사용합니다.
 
 ```bash
 # 기본 TOML 설정에 따라 한 번 실행
 PYTHONPATH=src python3 -B -m dilemma_zone.bootstrap
-
-# 지정한 TOML 설정으로 실행
-PYTHONPATH=src python3 -B -m dilemma_zone.bootstrap --config src/dilemma_zone/default.toml
 
 # synthetic 관측과 주입한 판정 결과로 네 조합 실행
 PYTHONPATH=src python3 -B -m dilemma_zone.demo
@@ -83,12 +80,12 @@ mypy src tests
 
 `main()`은 설정 로드, 어댑터 선택, 앱 조립, 실행의 네 단계를 호출합니다. `build_application()`은 전달받은 포트 구현체를 각 유스케이스에 주입하며, State와 버퍼는 한 번만 생성해 공유합니다.
 
-`default.toml`을 복사해 세션·버퍼·판정 설정과 `[adapters]`의 구현 이름을 바꿀 수 있습니다. 현재 지원하는 이름은 다음과 같습니다.
+저장소 루트의 `config.toml`에서 이번 실행에 사용할 어댑터와 정책을 지정합니다. `[adapters]`에서 선택할 수 있는 이름은 다음과 같습니다.
 
 | 역할 | 설정에서 선택할 이름 |
 | --- | --- |
 | 시각 | `manual`, `monotonic` |
-| 카메라 입력 (`camera`) | `synthetic` 또는 설치한 카메라 어댑터 ID |
+| 카메라 입력 (`camera`) | `synthetic`, 녹화 파일 경로, 설치한 카메라 어댑터 ID |
 | IMU 입력 (`imu`) | `synthetic` |
 | 속도 | `replay` |
 | 감속도 정책 (`deceleration_policy`) | `fixed` |
@@ -107,8 +104,7 @@ mypy src tests
 
 ### 보드에서 화면 없이 실행
 
-저장소 루트에서 `./run`을 실행하면 [보드용 모의 설정](src/dilemma_zone/board.toml)으로
-프레임을 60장 캡처합니다. Python 3.12 이상을 준비하면 바로 실행할 수 있습니다.
+`./run`은 저장소 루트의 [config.toml](config.toml)에서 입력을 선택해 프레임을 최대 60장 캡처합니다. 기본값인 합성 입력은 Python 3.12 이상에서 바로 실행할 수 있습니다.
 프레임 로그는 표준 오류, 판정과 추론 결과는 표준 출력에 JSON 한 줄씩 기록합니다.
 
 ```bash

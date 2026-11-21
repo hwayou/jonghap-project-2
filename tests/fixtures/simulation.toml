@@ -1,16 +1,16 @@
-# 카메라·모델 파일 없이 clone 직후 프레임과 코어를 확인하는 설정이다.
+# 반복 가능한 테스트에 사용하는 모의 주행 설정이다.
 [application]
-session_id = "board-smoke"
+session_id = "test-session"
 # false면 IMU 없이 RGB·depth 프레임만으로 추론한다.
-imu_enabled = false
+imu_enabled = true
 
 [clock]
-id = "board-monotonic"
-# manual 시계 선택 시 사용하는 시작 시각(나노초).
+id = "test-clock"
+# 시험용 단조 시계의 시작 시각(나노초).
 ns = 2_000_000_000
 
 [adapters]
-clock = "monotonic"
+clock = "manual"
 camera = "synthetic"
 imu = "synthetic"
 speed = "replay"
@@ -20,7 +20,7 @@ algorithm = "injected"
 deceleration_policy = "fixed"
 notification = "memory"
 output = "console"
-evidence = "none"
+evidence = "memory"
 
 [buffer]
 max_frames = 8

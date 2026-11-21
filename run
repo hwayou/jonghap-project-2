@@ -13,4 +13,4 @@ if ! "$python_bin" -c 'import sys; sys.exit(sys.version_info < (3, 12))'; then
   exit 2
 fi
 export PYTHONPATH="$repo_dir/src${PYTHONPATH:+:$PYTHONPATH}"
-exec "$python_bin" -B -u -m dilemma_zone.headless "$@"
+exec "$python_bin" -B -u -m dilemma_zone.headless --config "$repo_dir/config.toml" "$@"

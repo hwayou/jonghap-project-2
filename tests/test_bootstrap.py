@@ -4,7 +4,6 @@ import unittest
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from dataclasses import fields, replace
 from importlib.metadata import EntryPoint
-from importlib.resources import files
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, create_autospec, patch
@@ -26,9 +25,19 @@ from dilemma_zone.headless import main as headless_main
 from dilemma_zone.settings import AdapterSettings, load_settings, read_settings
 
 
+SIMULATION_CONFIG = Path(__file__).resolve().parent / "fixtures/simulation.toml"
+
+
 class BootstrapTests(unittest.TestCase):
-    def test_default_configuration_builds_and_runs_one_shared_application(self) -> None:
-        settings = read_settings()
+    def test_cli_without_config_uses_the_default_config_path(self) -> None:
+        with TemporaryDirectory() as directory:
+            config = Path(directory) / "config.toml"
+            config.write_text(SIMULATION_CONFIG.read_text())
+            with patch("dilemma_zone.settings.DEFAULT_CONFIG_PATH", config):
+                self.assertEqual(load_settings([]), read_settings(config))
+
+    def test_simulation_configuration_builds_and_runs_one_shared_application(self) -> None:
+        settings = read_settings(SIMULATION_CONFIG)
         app = build_application(build_adapters(settings), settings)
         output = io.StringIO()
         with redirect_stdout(output):
@@ -50,7 +59,7 @@ class BootstrapTests(unittest.TestCase):
         )
 
     def test_imu_mode_controls_model_inputs_in_a_full_run(self) -> None:
-        original = files("dilemma_zone").joinpath("default.toml").read_text()
+        original = SIMULATION_CONFIG.read_text()
         for imu_enabled in (True, False):
             with (
                 self.subTest(imu_enabled=imu_enabled),
@@ -76,7 +85,7 @@ class BootstrapTests(unittest.TestCase):
                     self.assertEqual(bool(model.calls[0].imu_samples), imu_enabled)
 
     def test_custom_toml_selects_memory_output_and_propagates_session(self) -> None:
-        original = files("dilemma_zone").joinpath("default.toml").read_text()
+        original = SIMULATION_CONFIG.read_text()
         custom = original.replace(
             'session_id = "test-session"', 'session_id = "configured-session"'
         )
@@ -106,7 +115,7 @@ class BootstrapTests(unittest.TestCase):
     def test_unknown_adapter_names_are_rejected_without_falling_back_to_test_adapters(
         self,
     ) -> None:
-        settings = read_settings()
+        settings = read_settings(SIMULATION_CONFIG)
         for field in fields(AdapterSettings):
             with self.subTest(role=field.name):
                 selected = replace(settings.adapters, **{field.name: "unsupported"})
@@ -116,7 +125,7 @@ class BootstrapTests(unittest.TestCase):
                     build_adapters(replace(settings, adapters=selected))
 
     def test_configuration_rejects_wrong_types_and_missing_sections(self) -> None:
-        original = files("dilemma_zone").joinpath("default.toml").read_text()
+        original = SIMULATION_CONFIG.read_text()
         changes = (
             ("max_frames = 8", "max_frames = true"),
             ("require_arrival_time = true", 'require_arrival_time = "yes"'),
@@ -132,7 +141,7 @@ class BootstrapTests(unittest.TestCase):
                         read_settings(path)
 
     def test_camera_file_path_replays_to_eof_without_camera_options(self) -> None:
-        original = files("dilemma_zone").joinpath("board.toml").read_text()
+        original = SIMULATION_CONFIG.read_text()
         custom = original.replace(
             'camera = "synthetic"', 'camera = "fixtures/video/sample01.mp4"'
         )
@@ -148,7 +157,7 @@ class BootstrapTests(unittest.TestCase):
 
         with TemporaryDirectory() as directory:
             folder = Path(directory).resolve()
-            config = folder / "video.local.toml"
+            config = folder / "config.toml"
             config.write_text(custom)
             sample = folder / "fixtures/video/sample01.mp4"
             sample.parent.mkdir(parents=True)
@@ -179,7 +188,7 @@ class BootstrapTests(unittest.TestCase):
         capture.release.assert_called_once_with()
 
     def test_adapter_plugins_receive_local_options_and_registered_model_id(self) -> None:
-        original = files("dilemma_zone").joinpath("default.toml").read_text()
+        original = SIMULATION_CONFIG.read_text()
         custom = original.replace('camera = "synthetic"', 'camera = "board"')
         custom = custom.replace('model_2 = "injected"', 'model_2 = "stopline"')
         custom += '\n[adapter_options.model_2]\nweights = "models/local.onnx"\n'
@@ -202,7 +211,7 @@ class BootstrapTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "app.local.toml"
             path.write_text(custom)
-            baseline = build_adapters(read_settings())
+            baseline = build_adapters(read_settings(SIMULATION_CONFIG))
             with (
                 patch("dilemma_zone.adapter_plugins.entry_points") as discover,
                 ExitStack() as resources,
@@ -238,7 +247,7 @@ class BootstrapTests(unittest.TestCase):
     def test_separate_builds_do_not_share_mutable_application_or_adapter_state(
         self,
     ) -> None:
-        settings = read_settings()
+        settings = read_settings(SIMULATION_CONFIG)
         settings = replace(
             settings, adapters=replace(settings.adapters, output="memory")
         )
@@ -258,7 +267,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(second.store.snapshot().perception.input_sequence, 1)
 
     def test_demo_uses_the_same_builder_to_run_all_four_cases(self) -> None:
-        settings = read_settings()
+        settings = read_settings(SIMULATION_CONFIG)
         adapters = build_adapters(settings)
         assert isinstance(adapters.algorithm, InjectedConditionCalculator)
         output = io.StringIO()
@@ -271,7 +280,7 @@ class BootstrapTests(unittest.TestCase):
         )
 
     def test_console_does_not_display_a_stale_decision_as_current(self) -> None:
-        settings = read_settings()
+        settings = read_settings(SIMULATION_CONFIG)
         settings = replace(
             settings, adapters=replace(settings.adapters, output="memory")
         )
@@ -294,7 +303,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertIsNone(record["deceleration_policy"])
 
     def test_custom_deceleration_policy_is_selected_and_recorded(self) -> None:
-        settings = read_settings()
+        settings = read_settings(SIMULATION_CONFIG)
         policy = replace(
             settings.deceleration_policy,
             version="calibrated-reference-v1",
@@ -315,7 +324,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(decision.request.deceleration_policy, policy)
 
     def test_toml_policy_validation_and_old_deceleration_setting(self) -> None:
-        original = files("dilemma_zone").joinpath("default.toml").read_text()
+        original = SIMULATION_CONFIG.read_text()
         changes = (
             ("deceleration_mps2 = 3.048", "deceleration_mps2 = 0"),
             ("deceleration_mps2 = 3.048", "deceleration_mps2 = nan"),

@@ -1,5 +1,6 @@
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from threading import Event
 
 from dilemma_zone.adapter_factory import build_adapters
@@ -12,9 +13,14 @@ from dilemma_zone.settings import read_settings
 
 class StreamingTests(unittest.TestCase):
     def setUp(self) -> None:
-        settings = read_settings(bundled="board.toml")
+        config = Path(__file__).resolve().parent / "fixtures/simulation.toml"
+        settings = read_settings(config)
         self.settings = replace(
-            settings, adapters=replace(settings.adapters, output="memory")
+            settings,
+            imu_enabled=False,
+            adapters=replace(
+                settings.adapters, clock="monotonic", output="memory", evidence="none"
+            ),
         )
         self.adapters = build_adapters(self.settings)
         model = self.adapters.models["model-1"]

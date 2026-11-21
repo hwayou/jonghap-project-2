@@ -4,7 +4,6 @@ import argparse
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields
-from importlib.resources import files
 from pathlib import Path
 from typing import cast
 
@@ -12,6 +11,8 @@ from dilemma_zone.application.ports.common.dto import TimePoint
 from dilemma_zone.application.ports.deceleration_policy.dto import DecelerationPolicy
 
 from .application.policies import DeliveryPolicy, DilemmaParameters, ValidationPolicy
+
+DEFAULT_CONFIG_PATH = Path("config.toml")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -89,14 +90,10 @@ def _number(data: Mapping[str, object], name: str) -> float:
     return float(value)
 
 
-def read_settings(path: Path | None = None, *, bundled: str = "default.toml") -> Settings:
-    """지정한 TOML 파일을 읽는다. 경로를 생략하면 패키지에 포함된 모의 주행 설정을 사용한다."""
-    text = (
-        path.read_text(encoding="utf-8")
-        if path is not None
-        else files("dilemma_zone").joinpath(bundled).read_text(encoding="utf-8")
-    )
-    data: Mapping[str, object] = tomllib.loads(text)
+def read_settings(path: Path | None = None) -> Settings:
+    """지정한 TOML 파일을 읽는다. 경로를 생략하면 현재 디렉터리의 config.toml을 읽는다."""
+    config_path = DEFAULT_CONFIG_PATH if path is None else path
+    data: Mapping[str, object] = tomllib.loads(config_path.read_text(encoding="utf-8"))
     app = _section(data, "application")
     clock = _section(data, "clock")
     adapters = _section(data, "adapters")
@@ -149,7 +146,7 @@ def read_settings(path: Path | None = None, *, bundled: str = "default.toml") ->
             deceleration_mps2=_number(deceleration, "deceleration_mps2"),
         ),
         delivery=DeliveryPolicy(repeat_interval_ns=interval),
-        config_dir=path.resolve().parent if path is not None else Path.cwd(),
+        config_dir=config_path.resolve().parent,
         adapter_options={
             role: _section(adapter_options, role) for role in adapter_options
         },
@@ -163,7 +160,7 @@ def load_settings(argv: Sequence[str] | None = None) -> Settings:
     parser.add_argument(
         "--config",
         type=Path,
-        help="TOML settings; defaults to the bundled synthetic example",
+        help="TOML settings (default: config.toml)",
     )
     arguments = parser.parse_args(argv)
     try:

@@ -15,7 +15,7 @@ from .settings import read_settings
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="보드에서 영상과 추론 실행을 확인합니다")
-    parser.add_argument("--config", type=Path, help="기본값은 패키지의 board.toml")
+    parser.add_argument("--config", type=Path, help="앱 실행 설정 (기본값: config.toml)")
     parser.add_argument("--frames", type=int, default=60, help="캡처할 프레임 수")
     parser.add_argument("--fps", type=float, default=30.0, help="카메라 포트 조회 주기")
     parser.add_argument("--sync", action="store_true", help="추론 후 각 프레임을 출력")
@@ -27,7 +27,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--fps must be a positive finite number")
 
     try:
-        settings = read_settings(args.config, bundled="board.toml")
+        settings = read_settings(args.config)
         with ExitStack() as resources:
             adapters = build_adapters(
                 settings, resources=resources, record_simulation_calls=False

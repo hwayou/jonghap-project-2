@@ -1,16 +1,17 @@
-# 모의 주행용 예시 설정이다. 실차 운행에 쓸 값은 별도로 검증해야 한다.
+# 이번 실행에 사용할 어댑터와 정책을 선택한다.
 [application]
-session_id = "test-session"
+session_id = "driving-session"
 # false면 IMU 없이 RGB·depth 프레임만으로 추론한다.
-imu_enabled = true
+imu_enabled = false
 
 [clock]
-id = "test-clock"
-# 시험용 단조 시계의 시작 시각(나노초).
+id = "board-monotonic"
+# manual 시계 선택 시 사용하는 시작 시각(나노초).
 ns = 2_000_000_000
 
 [adapters]
-clock = "manual"
+clock = "monotonic"
+# 녹화로 검증할 때는 카메라 값에 fixtures/video/sample01.mp4 같은 경로를 지정한다.
 camera = "synthetic"
 imu = "synthetic"
 speed = "replay"
@@ -20,7 +21,7 @@ algorithm = "injected"
 deceleration_policy = "fixed"
 notification = "memory"
 output = "console"
-evidence = "memory"
+evidence = "none"
 
 [buffer]
 max_frames = 8
