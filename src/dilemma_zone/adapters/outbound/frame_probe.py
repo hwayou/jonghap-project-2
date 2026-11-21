@@ -5,7 +5,7 @@ from pathlib import Path
 from time import monotonic_ns
 from typing import TextIO
 
-from dilemma_zone.application.ports.camera.dto import CameraFrame
+from dilemma_zone.application.driving_state import DrivingState
 
 
 class FrameProbe:
@@ -15,7 +15,11 @@ class FrameProbe:
         if snapshots is not None:
             snapshots.mkdir(parents=True, exist_ok=False)
 
-    def write_frame(self, sequence: int, frame: CameraFrame) -> None:
+    def render(self, state: DrivingState) -> None:
+        frame = state.latest_frame
+        if frame is None:
+            return
+        sequence = state.frame_sequence
         rgb = frame.rgb
         snapshot = None
         if self.snapshots is not None:

@@ -377,7 +377,12 @@ class ApplicationTests(unittest.TestCase):
         self.decide()
         decided = self.store.snapshot()
         self.assertIsNotNone(decided.current_decision(self.clock.now()))
+        self.assertEqual(len(decided.frame_results), 2)
         buffered = self.collector.collect()
+        self.assertIsNot(buffered.latest_frame, decided.latest_frame)
+        self.assertEqual(buffered.frame_sequence, decided.frame_sequence + 1)
+        self.assertIs(buffered.perception, decided.perception)
+        self.assertEqual(buffered.frame_results, ())
         self.assertEqual(buffered.observation_version, decided.observation_version)
         self.assertIsNotNone(buffered.current_decision(self.clock.now()))
         inferred = self.inferencer.infer()
@@ -386,6 +391,8 @@ class ApplicationTests(unittest.TestCase):
 
     def test_runtime_delivers_and_outputs_the_collected_decision(self) -> None:
         runtime = DrivingRuntime(
+            store=self.store,
+            max_in_flight=self.buffer.max_in_flight,
             collector=self.collector,
             inferencer=self.inferencer,
             decider=self.decider,

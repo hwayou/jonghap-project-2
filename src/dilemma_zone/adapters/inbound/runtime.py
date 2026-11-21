@@ -1,8 +1,12 @@
 """수집과 추론을 독립적으로 호출하거나 전체 데모를 순서대로 실행하는 진입점."""
 
+from collections import deque
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
+from math import isfinite
+from threading import Event
+from time import monotonic
 
 from dilemma_zone.application.driving_state import DrivingState
 from dilemma_zone.application.ports.inbound import (
@@ -13,6 +17,7 @@ from dilemma_zone.application.ports.inbound import (
     InferModelsPort,
     OutputDrivingStatePort,
 )
+from dilemma_zone.application.state_store import DrivingStateStore
 
 
 class DrivingRuntime:
@@ -21,6 +26,8 @@ class DrivingRuntime:
     def __init__(
         self,
         *,
+        store: DrivingStateStore,
+        max_in_flight: int,
         collector: CollectHardwarePort,
         inferencer: InferModelsPort,
         decider: DecideDilemmaZonePort,
@@ -28,6 +35,8 @@ class DrivingRuntime:
         output: OutputDrivingStatePort,
         speed_estimation: EstimateVideoSpeedPort | None = None,
     ) -> None:
+        self.store = store
+        self.max_in_flight = max_in_flight
         self.collector = collector
         self.inferencer = inferencer
         self.decider = decider
@@ -46,6 +55,100 @@ class DrivingRuntime:
         """수집, 추론, 판정, 알림, 출력을 차례로 한 번씩 실행한다."""
         self.collect_hardware()
         self.analyze_collected()
+
+    def run(
+        self,
+        render: Callable[[DrivingState], None],
+        *,
+        frame_count: int,
+        fps: float,
+        sync: bool = False,
+    ) -> int:
+        """하드웨어 입력을 공유 상태에 게시하고 View에 불변 스냅샷을 전달한다."""
+        if frame_count < 1 or not isfinite(fps) or fps <= 0:
+            raise ValueError("frame count and capture rate must be positive")
+        finished = Event()
+        count = 0
+        with ExitStack() as resources:
+            analyze = None
+            if sync:
+                analyze = resources.enter_context(self.open_sync_analysis())
+            else:
+                resources.enter_context(self._frame_workers(render, finished))
+            while count < frame_count and not finished.is_set():
+                started = monotonic()
+                try:
+                    captures = self.collector.capture(frame_count - count)
+                except EOFError:
+                    break
+                for state in captures:
+                    count += 1
+                    if analyze is not None:
+                        assert state.latest_frame is not None
+                        self.collector.collect((state.latest_frame,))
+                        analyze()
+                        render(self.store.snapshot())
+                    if finished.is_set():
+                        break
+                if count < frame_count:
+                    finished.wait(max(0.0, 1 / fps - (monotonic() - started)))
+        return count
+
+    @contextmanager
+    def _frame_workers(
+        self, render: Callable[[DrivingState], None], finished: Event
+    ) -> Iterator[None]:
+        initial_sequence = self.store.snapshot().frame_sequence
+
+        def snapshots() -> Iterator[DrivingState]:
+            sequence = initial_sequence
+            while (state := self.store.wait_for_frame(sequence, finished)) is not None:
+                sequence = state.frame_sequence
+                yield state
+
+        def display() -> None:
+            for state in snapshots():
+                render(state)
+
+        def detect() -> None:
+            pending: deque[Future[DrivingState]] = deque()
+            with self.inferencer.open_workers(self.decide_and_output) as submit:
+                for state in snapshots():
+                    assert state.latest_frame is not None
+                    self.collector.collect((state.latest_frame,))
+                    pending.append(submit())
+                    if len(pending) >= self.max_in_flight:
+                        pending.popleft().result()
+                for result in pending:
+                    result.result()
+
+        def estimate_speed() -> None:
+            assert self.speed_estimation is not None
+            for _ in snapshots():
+                if self.speed_estimation.estimate_latest():
+                    self.decide_and_output()
+
+        def stop_on_failure(task: Future[None]) -> None:
+            if task.exception() is not None:
+                self.store.finish_capture(finished)
+
+        jobs = [display, detect]
+        if self.speed_estimation is not None:
+            jobs.append(estimate_speed)
+        with ThreadPoolExecutor(
+            max_workers=len(jobs), thread_name_prefix="driving"
+        ) as pool:
+            tasks = []
+            try:
+                for job in jobs:
+                    task = pool.submit(job)
+                    task.add_done_callback(stop_on_failure)
+                    tasks.append(task)
+                yield
+            finally:
+                self.store.finish_capture(finished)
+            for task in tasks:
+                task.result()
 
     def analyze_collected(self) -> None:
         """수집이 끝난 입력으로 인식·판정·알림·출력을 실행한다."""

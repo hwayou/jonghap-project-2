@@ -1,6 +1,6 @@
 """UC-01A: acquisition never waits for a model or changes perception state."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from threading import RLock
 
 from dilemma_zone.application.driving_state import DrivingState
@@ -82,10 +82,16 @@ class CollectHardwareService(CollectHardwarePort):
             issues: list[Issue] = []
 
             if frames is None:
-                frames = self._read_camera_frames(issues)
-                if self.on_camera_frame is not None:
-                    for frame in frames:
-                        self.on_camera_frame(frame)
+                captured = []
+                try:
+                    for snapshot in self.capture():
+                        assert snapshot.latest_frame is not None
+                        captured.append(snapshot.latest_frame)
+                except Exception as exc:
+                    issues.append(
+                        Issue(code="collection_failed", detail=f"camera: {exc}")
+                    )
+                frames = tuple(captured)
             imu_samples = self._read_imu_samples(issues)
             speed = self._read_speed(previous_speed, issues)
             collected_at = self.app_clock.now()
@@ -101,17 +107,19 @@ class CollectHardwareService(CollectHardwarePort):
 
             return self.state_store.snapshot()
 
-    def _read_camera_frames(self, issues: list[Issue]) -> tuple[CameraFrame, ...]:
-        try:
-            frames = self.camera_reader.read_frames()
-            if not isinstance(frames, tuple) or any(
-                not isinstance(frame, CameraFrame) for frame in frames
-            ):
-                raise ValueError("camera provider returned invalid frames")
-            return frames
-        except Exception as exc:
-            issues.append(Issue(code="collection_failed", detail=f"camera: {exc}"))
-            return ()
+    def capture(self, limit: int | None = None) -> Iterator[DrivingState]:
+        """카메라를 한 번 읽는다. 반환된 프레임을 순회할 때마다 새 스냅샷을 게시한다."""
+        frames = self.camera_reader.read_frames()
+        if not isinstance(frames, tuple) or any(
+            not isinstance(f, CameraFrame) for f in frames
+        ):
+            raise ValueError("camera provider returned invalid frames")
+        return (self._publish_frame(frame) for frame in frames[:limit])
+
+    def _publish_frame(self, frame: CameraFrame) -> DrivingState:
+        if self.on_camera_frame is not None:
+            self.on_camera_frame(frame)
+        return self.state_store.publish_frame(frame)
 
     def _read_imu_samples(self, issues: list[Issue]) -> tuple[ImuSample, ...]:
         if self.imu_reader is None:

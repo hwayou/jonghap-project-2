@@ -1,8 +1,9 @@
 """주행상태와 처리 결과를 버전별로 갱신하는 저장소."""
 
 from dataclasses import replace
-from threading import RLock
+from threading import Condition, Event, RLock
 
+from dilemma_zone.application.ports.camera.dto import CameraFrame
 from dilemma_zone.application.ports.common.dto import (
     DeliveryReceipt,
     Issue,
@@ -36,6 +37,7 @@ class DrivingStateStore:
             raise ValueError("a session ID is required")
         self._state = DrivingState(session_id=session_id)
         self._lock = RLock()
+        self._frame_changed = Condition(self._lock)
         self.inference_lock = RLock()
         self.decision_lock = RLock()
         self.notification_lock = RLock()
@@ -44,6 +46,34 @@ class DrivingStateStore:
     def snapshot(self) -> DrivingState:
         with self._lock:
             return self._state
+
+    def publish_frame(self, frame: CameraFrame) -> DrivingState:
+        """원본 객체를 참조하는 새 스냅샷을 게시한다. 판정용 관측 버전은 유지한다."""
+        with self._frame_changed:
+            state = self._state
+            if frame.meta.session_id != state.session_id:
+                raise ValueError("camera frame belongs to another session")
+            self._state = replace(
+                state,
+                latest_frame=frame,
+                frame_sequence=state.frame_sequence + 1,
+                version=state.version + 1,
+            )
+            self._frame_changed.notify_all()
+            return self._state
+
+    def wait_for_frame(self, after: int, finished: Event) -> DrivingState | None:
+        with self._frame_changed:
+            self._frame_changed.wait_for(
+                lambda: self._state.frame_sequence > after or finished.is_set()
+            )
+            return self._state if self._state.frame_sequence > after else None
+
+    def finish_capture(self, finished: Event) -> None:
+        """이번 실행의 대기를 종료한다. 아직 읽지 않은 마지막 프레임은 조회할 수 있다."""
+        with self._frame_changed:
+            finished.set()
+            self._frame_changed.notify_all()
 
     def _publish(self, state: DrivingState) -> DrivingState:
         """상태 버전을 높이고, 판정용 관측·추론 입력 순번·추론 사유가 바뀌면 관측 버전도 높인다."""

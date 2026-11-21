@@ -115,6 +115,8 @@ def build_application(adapters: AdapterBindings, settings: Settings) -> Applicat
     )
 
     runtime = DrivingRuntime(
+        store=store,
+        max_in_flight=settings.buffer.max_in_flight,
         collector=collector,
         inferencer=inferencer,
         decider=decider,

@@ -10,8 +10,8 @@ from simulation_fixtures import InjectedModel, ManualClock, MemoryOutput
 
 from dilemma_zone.adapter_factory import build_adapters
 from dilemma_zone.adapter_plugins import AdapterContext, load_adapter_factory
-from dilemma_zone.adapters.inbound.streaming import run_frames
 from dilemma_zone.adapters.outbound.speed import UnavailableSpeed
+from dilemma_zone.application.driving_state import DrivingState
 from dilemma_zone.application.ports.camera.dto import CameraFrame
 from dilemma_zone.application.ports.common.dto import Observation
 from dilemma_zone.application.ports.speed.dto import (
@@ -190,20 +190,14 @@ class SpeedEstimationTests(unittest.TestCase):
                     raise TimeoutError("speed worker did not start")
                 return camera.read_frames()
 
-        class Sink:
-            def write_frame(self, sequence: int, frame: CameraFrame) -> None:
-                observed.append(sequence)
-                if sequence == 4:
-                    displayed.set()
+        def render(state: DrivingState) -> None:
+            observed.append(state.frame_sequence)
+            if state.frame_sequence == 4:
+                displayed.set()
 
         with patch.object(estimator, "estimate_speed", side_effect=slow_speed):
-            count = run_frames(
-                replace(adapters, camera=Camera()),
-                settings,
-                Sink(),
-                frame_count=4,
-                fps=120,
-            )
+            app = build_application(replace(adapters, camera=Camera()), settings)
+            count = app.runtime.run(render, frame_count=4, fps=120)
         self.assertEqual(count, 4)
         self.assertEqual(observed[-1], 4)
         self.assertEqual(
@@ -240,10 +234,7 @@ class SpeedEstimationTests(unittest.TestCase):
             assert isinstance(model, InjectedModel)
             model.on_infer = lambda _: meet()
 
-        class Sink:
-            def write_frame(self, sequence: int, frame: CameraFrame) -> None:
-                pass
-
         with patch.object(estimator, "estimate_speed", side_effect=estimate):
-            run_frames(adapters, self.video, Sink(), frame_count=1, fps=30, sync=sync)
+            app = build_application(adapters, self.video)
+            app.runtime.run(lambda _: None, frame_count=1, fps=30, sync=sync)
         self.assertEqual(len(threads), 3)

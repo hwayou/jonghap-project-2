@@ -1,6 +1,6 @@
 """런타임이 수집·추론·판정·알림·출력을 요청하는 포트."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future
 from contextlib import AbstractContextManager
 from typing import Protocol
@@ -16,8 +16,12 @@ class CollectHardwarePort(Protocol):
     모델 실행과 독립적으로 호출할 수 있다. 수집 후의 주행상태를 반환한다.
     """
 
+    def capture(self, limit: int | None = None) -> Iterator[DrivingState]:
+        """카메라 입력을 한 번 읽고, 순회하면서 프레임 참조를 담은 스냅샷을 게시한다."""
+        ...
+
     def collect(self, frames: tuple[CameraFrame, ...] | None = None) -> DrivingState:
-        """frames가 주어지면 스트리밍 루프가 이미 캡처한 프레임을 사용한다."""
+        """frames가 주어지면 공유 상태에서 선택한 프레임을 사용한다."""
         ...
 
 

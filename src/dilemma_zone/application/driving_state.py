@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 
+from dilemma_zone.application.ports.camera.dto import CameraFrame
 from dilemma_zone.application.ports.common.dto import (
     DeliveryReceipt,
     DrivingContext,
@@ -66,6 +67,8 @@ class DrivingState:
     """
 
     session_id: str
+    latest_frame: CameraFrame | None = field(default=None, repr=False, compare=False)
+    frame_sequence: int = 0
     version: int = 0
     observation_version: int = 0
     decision_version: int = 0
@@ -75,6 +78,18 @@ class DrivingState:
     notification_delivery: DeliveryReceipt | None = None
     output_delivery: DeliveryReceipt | None = None
     recording_issue: Issue | None = None
+
+    @property
+    def frame_results(self) -> tuple[ModelResult, ...]:
+        """현재 영상에 겹쳐 그릴 수 있는 모델 결과를 반환한다."""
+        frame = self.latest_frame
+        if frame is None:
+            return ()
+        return tuple(
+            result
+            for result in self.perception.results
+            if result.frame_id == frame.meta.record_id
+        )
 
     @property
     def observations(self) -> DrivingObservations:
