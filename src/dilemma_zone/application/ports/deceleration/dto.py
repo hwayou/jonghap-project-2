@@ -1,4 +1,4 @@
-"""제동 계산에 적용할 감속도 정책 조회 데이터."""
+"""제동 계산에 적용할 감속값과 근거."""
 
 from dataclasses import dataclass
 from math import isfinite

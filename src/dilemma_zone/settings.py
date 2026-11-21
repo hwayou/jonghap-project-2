@@ -8,13 +8,16 @@ from pathlib import Path
 from typing import cast
 
 from dilemma_zone.application.ports.common.dto import TimePoint
-from dilemma_zone.application.ports.deceleration_policy.dto import DecelerationPolicy
 
 from .application.policies import DeliveryPolicy, DilemmaParameters, ValidationPolicy
 
 DEFAULT_CONFIG_PATH = Path("config.toml")
 MODEL_ROLES = ("traffic", "stopline")
-LEGACY_MODEL_ROLES = {"traffic": "model_1", "stopline": "model_2"}
+LEGACY_ADAPTER_ROLES = {
+    "traffic": "model_1",
+    "stopline": "model_2",
+    "deceleration": "deceleration_policy",
+}
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -26,7 +29,7 @@ class AdapterSettings:
     traffic: str
     stopline: str
     algorithm: str
-    deceleration_policy: str
+    deceleration: str
     notification: str
     output: str
     evidence: str
@@ -50,7 +53,6 @@ class Settings:
     buffer: BufferSettings
     validation: ValidationPolicy
     parameters: DilemmaParameters
-    deceleration_policy: DecelerationPolicy
     delivery: DeliveryPolicy
     imu_enabled: bool = True
     config_dir: Path = field(default_factory=Path.cwd)
@@ -65,9 +67,9 @@ def _section(data: Mapping[str, object], name: str) -> Mapping[str, object]:
     return cast(dict[str, object], value)
 
 
-def _normalize_model_roles(values: Mapping[str, object]) -> Mapping[str, object]:
+def _normalize_adapter_roles(values: Mapping[str, object]) -> Mapping[str, object]:
     normalized = dict(values)
-    for role, legacy in LEGACY_MODEL_ROLES.items():
+    for role, legacy in LEGACY_ADAPTER_ROLES.items():
         if legacy in normalized:
             if role in normalized:
                 raise ValueError(f"use only {role!r} for the {legacy!r} role")
@@ -109,16 +111,17 @@ def read_settings(path: Path | None = None) -> Settings:
     data: Mapping[str, object] = tomllib.loads(config_path.read_text(encoding="utf-8"))
     app = _section(data, "application")
     clock = _section(data, "clock")
-    adapters = _normalize_model_roles(_section(data, "adapters"))
+    adapters = _normalize_adapter_roles(_section(data, "adapters"))
     buffer = _section(data, "buffer")
     validation = _section(data, "validation")
     parameters = _section(data, "parameters")
-    deceleration = _section(data, "deceleration_policy")
-    if "deceleration_mps2" in parameters:
-        raise ValueError("move parameters.deceleration_mps2 to [deceleration_policy]")
+    if "deceleration_policy" in data or "deceleration_mps2" in parameters:
+        raise ValueError(
+            "the selected deceleration adapter supplies the deceleration value"
+        )
     delivery = _section(data, "delivery")
     adapter_options = (
-        _normalize_model_roles(_section(data, "adapter_options"))
+        _normalize_adapter_roles(_section(data, "adapter_options"))
         if "adapter_options" in data
         else {}
     )
@@ -157,12 +160,6 @@ def read_settings(path: Path | None = None) -> Settings:
             reaction_time_s=_number(parameters, "reaction_time_s"),
             time_margin_s=_number(parameters, "time_margin_s"),
             distance_margin_m=_number(parameters, "distance_margin_m"),
-        ),
-        deceleration_policy=DecelerationPolicy(
-            version=_string(deceleration, "version"),
-            source=_string(deceleration, "source"),
-            applicability=_string(deceleration, "applicability"),
-            deceleration_mps2=_number(deceleration, "deceleration_mps2"),
         ),
         delivery=DeliveryPolicy(repeat_interval_ns=interval),
         config_dir=config_path.resolve().parent,

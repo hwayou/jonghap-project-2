@@ -1,18 +1,16 @@
 # ./run이 읽는 실행 설정이다.
 [adapters]
-# 입력과 시각. camera에는 fixtures/video/sample01.mp4 같은 경로도 쓸 수 있다.
+# camera에는 fixtures/video/sample01.mp4 같은 경로도 쓸 수 있다.
 camera = "dilemma_zone.adapters.simulation:SyntheticCamera"
 imu = "dilemma_zone.adapters.simulation:SyntheticImu"
-speed = "dilemma_zone.adapters.simulation:ReplayObservations"
 clock = "dilemma_zone.adapters.outbound.monotonic_clock:MonotonicClock"
+speed = "dilemma_zone.adapters.simulation:ReplayObservations"
+deceleration = "dilemma_zone.adapters.outbound.deceleration:FixedDecelerationAdapter"
 
-# 추론과 판정
 traffic = "dilemma_zone.adapters.simulation:InjectedModel"
 stopline = "dilemma_zone.adapters.simulation:InjectedModel"
 algorithm = "dilemma_zone.adapters.simulation:InjectedConditionCalculator"
-deceleration_policy = "dilemma_zone.adapters.outbound.deceleration:FixedDecelerationPolicyAdapter"
 
-# 알림과 기록
 notification = "dilemma_zone.adapters.simulation:MemoryNotifications"
 output = "dilemma_zone.adapters.outbound.console:ConsoleOutput"
 evidence = "dilemma_zone.adapters.simulation:DiscardEvidence"
@@ -50,13 +48,6 @@ source = "synthetic test fixture"
 reaction_time_s = 1.0
 time_margin_s = 0.2
 distance_margin_m = 1.0
-
-[deceleration_policy]
-version = "fhwa-yellow-reference-v1"
-source = "FHWA Traffic Signal Timing Manual (2008), section 5.3.2, 10 ft/s²; https://ops.fhwa.dot.gov/publications/fhwahop08024/chapter5.htm"
-applicability = "Reference assumption for expected yellow-signal response; constant deceleration, no grade or traction adjustment; vehicle and road capability not verified"
-# 제동 계산에 가정한 값으로, 위 자료의 10 ft/s²를 m/s²로 환산했다.
-deceleration_mps2 = 3.048
 
 [delivery]
 # repeat_interval_ns를 생략하면 직전에 성공한 알림과 내용이 같을 때 전달을 건너뛴다.

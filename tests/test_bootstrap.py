@@ -12,7 +12,10 @@ from unittest.mock import Mock, create_autospec, patch
 from dilemma_zone.adapter_factory import build_adapters
 from dilemma_zone.adapter_plugins import AdapterContext
 from dilemma_zone.adapters.outbound.console import ConsoleOutput
-from dilemma_zone.adapters.outbound.deceleration import FixedDecelerationPolicyAdapter
+from dilemma_zone.adapters.outbound.deceleration import (
+    REFERENCE_DECELERATION,
+    FixedDecelerationAdapter,
+)
 from dilemma_zone.adapters.simulation import (
     InjectedConditionCalculator,
     InjectedModel,
@@ -52,7 +55,9 @@ class BootstrapTests(unittest.TestCase):
         speed = app.store.snapshot().hardware.speed
         assert speed is not None
         self.assertEqual(speed.value, 10.0)
-        policy = settings.deceleration_policy
+        decision = app.store.snapshot().decision
+        assert decision is not None and decision.request is not None
+        policy = decision.request.deceleration_policy
         self.assertEqual(policy.deceleration_mps2, 3.048)
         self.assertIn("chapter5.htm", policy.source)
         self.assertEqual(record["deceleration_policy"]["version"], policy.version)
@@ -373,16 +378,14 @@ sample_hz = 2
     def test_custom_deceleration_policy_is_selected_and_recorded(self) -> None:
         settings = read_settings(SIMULATION_CONFIG)
         policy = replace(
-            settings.deceleration_policy,
+            REFERENCE_DECELERATION,
             version="calibrated-reference-v1",
             source="controlled braking calibration",
             applicability="calibrated vehicle and test surface",
             deceleration_mps2=2.5,
         )
-        settings = replace(settings, deceleration_policy=policy)
-        adapters = build_adapters(settings)
-        self.assertIsInstance(
-            adapters.deceleration_policy, FixedDecelerationPolicyAdapter
+        adapters = replace(
+            build_adapters(settings), deceleration=FixedDecelerationAdapter(policy)
         )
         app = build_application(adapters, settings)
         with redirect_stdout(io.StringIO()):
@@ -391,14 +394,11 @@ sample_hz = 2
         assert decision is not None and decision.request is not None
         self.assertEqual(decision.request.deceleration_policy, policy)
 
-    def test_toml_policy_validation_and_old_deceleration_setting(self) -> None:
+    def test_toml_rejects_deceleration_values_outside_the_adapter(self) -> None:
         original = SIMULATION_CONFIG.read_text()
         changes = (
-            ("deceleration_mps2 = 3.048", "deceleration_mps2 = 0"),
-            ("deceleration_mps2 = 3.048", "deceleration_mps2 = nan"),
-            ("deceleration_mps2 = 3.048", "deceleration_mps2 = true"),
-            ('version = "fhwa-yellow-reference-v1"', 'version = ""'),
             ("[parameters]", "[parameters]\ndeceleration_mps2 = 3.0"),
+            ("[delivery]", "[deceleration_policy]\ndeceleration_mps2 = 3.0\n[delivery]"),
         )
         with TemporaryDirectory() as directory:
             path = Path(directory) / "policy.toml"

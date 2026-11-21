@@ -8,8 +8,8 @@ from typing import cast
 
 from dilemma_zone.application.ports.camera.port import ReadCameraFramesPort
 from dilemma_zone.application.ports.clock.port import ClockPort
-from dilemma_zone.application.ports.deceleration_policy.port import (
-    ReadDecelerationPolicyPort,
+from dilemma_zone.application.ports.deceleration.port import (
+    ReadDecelerationValuePort,
 )
 from dilemma_zone.application.ports.dilemma_zone_conditions.port import (
     CalculateDilemmaZoneConditionsPort,
@@ -23,7 +23,7 @@ from dilemma_zone.application.ports.speed.port import ReadSpeedObservationPort
 
 from .adapter_plugins import AdapterContext, load_adapter_factory
 from .adapters.outbound.console import ConsoleOutput
-from .adapters.outbound.deceleration import FixedDecelerationPolicyAdapter
+from .adapters.outbound.deceleration import FixedDecelerationAdapter
 from .adapters.outbound.monotonic_clock import MonotonicClock
 from .adapters.outbound.video_file import VideoFileCamera, is_video_path
 from .adapters.simulation import (
@@ -50,7 +50,7 @@ PORT_METHODS = {
     "traffic": "infer",
     "stopline": "infer",
     "algorithm": "calculate",
-    "deceleration_policy": "read_policy",
+    "deceleration": "read_deceleration_value",
     "notification": "notify",
     "output": "output",
     "evidence": "record",
@@ -70,7 +70,7 @@ class AdapterBindings:
     speed: ReadSpeedObservationPort
     models: Mapping[str, ModelInferencePort]
     algorithm: CalculateDilemmaZoneConditionsPort
-    deceleration_policy: ReadDecelerationPolicyPort
+    deceleration: ReadDecelerationValuePort
     notification: NotificationPort
     output: OutputPort
     evidence: EvidencePort
@@ -201,13 +201,8 @@ def build_adapters(
                 "injected",
             ),
         ),
-        deceleration_policy=select(
-            "deceleration_policy",
-            _builtin(
-                FixedDecelerationPolicyAdapter,
-                lambda: FixedDecelerationPolicyAdapter(settings.deceleration_policy),
-                "fixed",
-            ),
+        deceleration=select(
+            "deceleration", _builtin(FixedDecelerationAdapter, FixedDecelerationAdapter, "fixed")
         ),
         notification=select(
             "notification",

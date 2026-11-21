@@ -75,7 +75,7 @@ def build_application(adapters: AdapterBindings, settings: Settings) -> Applicat
         store=store,
         clock=adapters.clock,
         algorithm=adapters.algorithm,
-        deceleration_policy_reader=adapters.deceleration_policy,
+        deceleration_value_reader=adapters.deceleration,
         notification_policy=NotificationPolicy(),
         validation=settings.validation,
         parameters=settings.parameters,

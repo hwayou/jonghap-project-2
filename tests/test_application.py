@@ -4,7 +4,7 @@ from dataclasses import FrozenInstanceError, replace
 from unittest.mock import Mock, patch
 
 from dilemma_zone.adapters.inbound.runtime import DrivingRuntime
-from dilemma_zone.adapters.outbound.deceleration import FixedDecelerationPolicyAdapter
+from dilemma_zone.adapters.outbound.deceleration import FixedDecelerationAdapter
 from dilemma_zone.adapters.simulation import (
     InjectedConditionCalculator,
     ManualClock,
@@ -33,7 +33,7 @@ from dilemma_zone.application.ports.common.dto import (
     SignalColor,
     TimePoint,
 )
-from dilemma_zone.application.ports.deceleration_policy.dto import DecelerationPolicy
+from dilemma_zone.application.ports.deceleration.dto import DecelerationPolicy
 from dilemma_zone.application.ports.dilemma_zone_conditions.dto import (
     DilemmaZoneInput,
     DilemmaZoneResult,
@@ -112,7 +112,7 @@ class ApplicationTests(unittest.TestCase):
             applicability="synthetic scenario only",
             deceleration_mps2=3.0,
         )
-        self.policy_reader = FixedDecelerationPolicyAdapter(self.deceleration_policy)
+        self.policy_reader = FixedDecelerationAdapter(self.deceleration_policy)
         self.models = injected_models(self.sources)
         self.camera = SyntheticCamera(self.clock, "test-session")
         self.imu = SyntheticImu(self.clock, "test-session")
@@ -156,7 +156,7 @@ class ApplicationTests(unittest.TestCase):
             store=self.store,
             clock=self.clock,
             algorithm=self.algorithm,
-            deceleration_policy_reader=self.policy_reader,
+            deceleration_value_reader=self.policy_reader,
             notification_policy=NotificationPolicy(),
             validation=self.validation,
             parameters=self.parameters,
@@ -191,9 +191,9 @@ class ApplicationTests(unittest.TestCase):
         self,
     ) -> None:
         reader = Mock(wraps=self.policy_reader)
-        self.decider.deceleration_policy_reader = reader
+        self.decider.deceleration_value_reader = reader
         self.assertEqual(self.decide(), Judgement.STOP_ONLY)
-        reader.read_policy.assert_called_once_with(self.sources.current.context)
+        reader.read_deceleration_value.assert_called_once_with(self.sources.current.context)
         decision = present(self.store.snapshot().decision)
         request = present(decision.request)
         self.assertIs(request.deceleration_policy, self.deceleration_policy)
@@ -212,8 +212,8 @@ class ApplicationTests(unittest.TestCase):
     ) -> None:
         self.decide()
         reader = Mock()
-        reader.read_policy.side_effect = OSError("policy unavailable")
-        self.decider.deceleration_policy_reader = reader
+        reader.read_deceleration_value.side_effect = OSError("policy unavailable")
+        self.decider.deceleration_value_reader = reader
         decision = present(self.decider.decide().decision)
         self.assertEqual(decision.judgement, Judgement.UNDETERMINED)
         self.assertIn("deceleration_policy_failed", self.codes())
@@ -229,8 +229,8 @@ class ApplicationTests(unittest.TestCase):
         for response in (None, 3.0):
             with self.subTest(response=response):
                 reader = Mock()
-                reader.read_policy.return_value = response
-                self.decider.deceleration_policy_reader = reader
+                reader.read_deceleration_value.return_value = response
+                self.decider.deceleration_value_reader = reader
                 self.assertEqual(self.decide(), Judgement.UNDETERMINED)
                 self.assertIn("deceleration_policy_failed", self.codes())
                 self.assertEqual(self.algorithm.calls, [])
@@ -254,7 +254,7 @@ class ApplicationTests(unittest.TestCase):
             ),
         )
         reader = Mock()
-        self.decider.deceleration_policy_reader = reader
+        self.decider.deceleration_value_reader = reader
         for observations, expected in zip(
             cases,
             (Judgement.UNDETERMINED, Judgement.OUT_OF_SCOPE, Judgement.OUT_OF_SCOPE),
@@ -263,7 +263,7 @@ class ApplicationTests(unittest.TestCase):
             with self.subTest(expected=expected):
                 self.sources.current = observations
                 self.assertEqual(self.decide(), expected)
-        reader.read_policy.assert_not_called()
+        reader.read_deceleration_value.assert_not_called()
         self.assertEqual(self.algorithm.calls, [])
 
     def test_each_calculation_uses_one_policy_snapshot_and_keeps_previous_evidence(
@@ -275,13 +275,13 @@ class ApplicationTests(unittest.TestCase):
             deceleration_mps2=2.0,
         )
         reader = Mock()
-        reader.read_policy.side_effect = [self.deceleration_policy, second]
-        self.decider.deceleration_policy_reader = reader
+        reader.read_deceleration_value.side_effect = [self.deceleration_policy, second]
+        self.decider.deceleration_value_reader = reader
         self.decide()
         before = present(self.store.snapshot().decision)
         self.decider.decide()
         after = present(self.store.snapshot().decision)
-        self.assertEqual(reader.read_policy.call_count, 2)
+        self.assertEqual(reader.read_deceleration_value.call_count, 2)
         self.assertIs(
             present(before.request).deceleration_policy, self.deceleration_policy
         )
@@ -334,7 +334,7 @@ class ApplicationTests(unittest.TestCase):
                 version="lower-deceleration-v1",
                 deceleration_mps2=2.0,
             )
-            self.decider.deceleration_policy_reader = FixedDecelerationPolicyAdapter(
+            self.decider.deceleration_value_reader = FixedDecelerationAdapter(
                 lower
             )
             self.assertEqual(

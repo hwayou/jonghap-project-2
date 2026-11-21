@@ -14,9 +14,9 @@ from dilemma_zone.application.ports.common.dto import (
     SignalTiming,
     TimePoint,
 )
-from dilemma_zone.application.ports.deceleration_policy.dto import DecelerationPolicy
-from dilemma_zone.application.ports.deceleration_policy.port import (
-    ReadDecelerationPolicyPort,
+from dilemma_zone.application.ports.deceleration.dto import DecelerationPolicy
+from dilemma_zone.application.ports.deceleration.port import (
+    ReadDecelerationValuePort,
 )
 from dilemma_zone.application.ports.dilemma_zone_conditions.dto import (
     DilemmaZoneInput,
@@ -46,7 +46,7 @@ class DilemmaZoneDecisionService(DecideDilemmaZonePort):
 
         [판정 실행]
         algorithm:           정지·통과 조건 판정기
-        deceleration_policy_reader: 주행 맥락에 적용할 제동 감속도 정책
+        deceleration_value_reader: 주행 맥락에 적용할 제동 감속도 정책
 
         [정책·설정]
         notification_policy: 판정 결과에 따른 알림 결정 정책
@@ -66,7 +66,7 @@ class DilemmaZoneDecisionService(DecideDilemmaZonePort):
         store: DrivingStateStore,
         clock: ClockPort,
         algorithm: CalculateDilemmaZoneConditionsPort,
-        deceleration_policy_reader: ReadDecelerationPolicyPort,
+        deceleration_value_reader: ReadDecelerationValuePort,
         notification_policy: NotificationPolicy,
         validation: ValidationPolicy,
         parameters: DilemmaParameters,
@@ -75,7 +75,7 @@ class DilemmaZoneDecisionService(DecideDilemmaZonePort):
         self.store = store
         self.clock = clock
         self.algorithm = algorithm
-        self.deceleration_policy_reader = deceleration_policy_reader
+        self.deceleration_value_reader = deceleration_value_reader
         self.notification_policy = notification_policy
         self.validation = validation
         self.parameters = parameters
@@ -375,7 +375,7 @@ class DilemmaZoneDecisionService(DecideDilemmaZonePort):
         if yellow_ends_at_ns <= now.ns or distance == 0:
             return None, yellow_ends_at_ns
         try:
-            policy = self.deceleration_policy_reader.read_policy(context)
+            policy = self.deceleration_value_reader.read_deceleration_value(context)
             if not isinstance(policy, DecelerationPolicy):
                 raise ValueError(
                     "provider returned a value outside the policy contract"

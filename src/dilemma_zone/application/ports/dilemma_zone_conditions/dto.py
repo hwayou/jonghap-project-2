@@ -9,7 +9,7 @@ from dilemma_zone.application.ports.common.dto import (
     Issue,
     TimePoint,
 )
-from dilemma_zone.application.ports.deceleration_policy.dto import DecelerationPolicy
+from dilemma_zone.application.ports.deceleration.dto import DecelerationPolicy
 from dilemma_zone.application.ports.model_inference.dto import ModelResult
 from dilemma_zone.domain.values import Judgement, classify_conditions
 

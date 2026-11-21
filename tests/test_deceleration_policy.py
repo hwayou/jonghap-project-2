@@ -1,9 +1,9 @@
 import unittest
 from dataclasses import FrozenInstanceError, replace
 
-from dilemma_zone.adapters.outbound.deceleration import FixedDecelerationPolicyAdapter
+from dilemma_zone.adapters.outbound.deceleration import FixedDecelerationAdapter
 from dilemma_zone.application.ports.common.dto import DrivingContext, Movement
-from dilemma_zone.application.ports.deceleration_policy.dto import DecelerationPolicy
+from dilemma_zone.application.ports.deceleration.dto import DecelerationPolicy
 
 
 class DecelerationPolicyTests(unittest.TestCase):
@@ -33,14 +33,14 @@ class DecelerationPolicyTests(unittest.TestCase):
                 )
 
     def test_adapter_returns_an_immutable_policy_for_the_context(self) -> None:
-        adapter = FixedDecelerationPolicyAdapter(self.policy)
+        adapter = FixedDecelerationAdapter(self.policy)
         context = DrivingContext(
             approach_id="approach",
             movement=Movement.STRAIGHT,
             signal_id="signal",
             stop_line_id="line",
         )
-        policy = adapter.read_policy(context)
+        policy = adapter.read_deceleration_value(context)
         self.assertEqual(policy, self.policy)
         attribute = "deceleration_mps2"
         with self.assertRaises(FrozenInstanceError):
