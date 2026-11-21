@@ -66,3 +66,38 @@ class ModelResult:
             raise ValueError("model result requires model, version and frame IDs")
         if type(self.input_sequence) is not int or self.input_sequence <= 0:
             raise ValueError("model result requires a positive input sequence")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SignalDetection:
+    """원본 영상 좌표계의 신호 검출 상자와 모델 점수."""
+
+    label: str
+    score: float
+    box_xyxy: tuple[float, float, float, float]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TrafficResult(ModelResult):
+    """판정용 관측과 영상 위에 표시할 신호 후보를 함께 전달한다."""
+
+    detections: tuple[SignalDetection, ...]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class StopLineResult(ModelResult):
+    """원본 크기의 uint8 마스크를 행 우선으로 전달한다.
+
+    클래스는 배경 0, 정지선 1, 횡단보도 2이다.
+    """
+
+    mask: bytes = field(repr=False)
+    width: int
+    height: int
+
+    def __post_init__(self) -> None:
+        ModelResult.__post_init__(self)
+        if any(type(value) is not int or value <= 0 for value in (self.width, self.height)):
+            raise ValueError("mask dimensions must be positive integers")
+        if not isinstance(self.mask, bytes) or len(self.mask) != self.width * self.height:
+            raise ValueError("stop-line mask requires one byte per pixel")

@@ -12,6 +12,7 @@ from dilemma_zone.application.ports.common.dto import TimePoint
 from .application.policies import DeliveryPolicy, DilemmaParameters, ValidationPolicy
 
 DEFAULT_CONFIG_PATH = Path("config.toml")
+DEFAULT_VIDEO_OUTPUT_ADAPTER = "dilemma_zone.adapters.outbound.frame_probe:FrameProbe"
 MODEL_ROLES = ("traffic", "stopline")
 LEGACY_ADAPTER_ROLES = {
     "traffic": "model_1",
@@ -24,7 +25,7 @@ LEGACY_ADAPTER_ROLES = {
 class AdapterSettings:
     clock: str
     camera: str
-    imu: str
+    imu: str | None
     speed: str
     traffic: str
     stopline: str
@@ -58,6 +59,7 @@ class Settings:
     config_dir: Path = field(default_factory=Path.cwd)
     adapter_options: Mapping[str, Mapping[str, object]] = field(default_factory=dict)
     model_paths: Mapping[str, Path] = field(default_factory=dict)
+    video_output: str = DEFAULT_VIDEO_OUTPUT_ADAPTER
 
 
 def _section(data: Mapping[str, object], name: str) -> Mapping[str, object]:
@@ -125,7 +127,8 @@ def read_settings(path: Path | None = None) -> Settings:
         if "adapter_options" in data
         else {}
     )
-    unknown_roles = adapter_options.keys() - {f.name for f in fields(AdapterSettings)}
+    known_roles = {f.name for f in fields(AdapterSettings)} | {"video_output"}
+    unknown_roles = adapter_options.keys() - known_roles
     if unknown_roles:
         raise ValueError(f"unsupported adapter_options roles: {sorted(unknown_roles)}")
     model_paths = _section(data, "models") if "models" in data else {}
@@ -137,12 +140,18 @@ def read_settings(path: Path | None = None) -> Settings:
         if "repeat_interval_ns" in delivery
         else None
     )
+    imu_enabled = _boolean(app, "imu_enabled") if "imu_enabled" in app else True
     return Settings(
         session_id=_string(app, "session_id"),
-        imu_enabled=_boolean(app, "imu_enabled") if "imu_enabled" in app else True,
+        imu_enabled=imu_enabled,
         clock=TimePoint(clock_id=_string(clock, "id"), ns=_integer(clock, "ns")),
         adapters=AdapterSettings(
-            **{f.name: _string(adapters, f.name) for f in fields(AdapterSettings)}
+            imu=_string(adapters, "imu") if imu_enabled or "imu" in adapters else None,
+            **{
+                f.name: _string(adapters, f.name)
+                for f in fields(AdapterSettings)
+                if f.name != "imu"
+            },
         ),
         buffer=BufferSettings(
             **{f.name: _integer(buffer, f.name) for f in fields(BufferSettings)}
@@ -169,6 +178,11 @@ def read_settings(path: Path | None = None) -> Settings:
         model_paths={
             name: Path(_string(model_paths, name)).expanduser() for name in model_paths
         },
+        video_output=(
+            _string(adapters, "video_output")
+            if "video_output" in adapters
+            else DEFAULT_VIDEO_OUTPUT_ADAPTER
+        ),
     )
 
 

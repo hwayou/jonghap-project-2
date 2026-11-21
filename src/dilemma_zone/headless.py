@@ -1,4 +1,4 @@
-"""복제한 저장소에서 모의 또는 설치한 입력으로 보드 실행을 검증한다."""
+"""설정한 입력과 어댑터로 화면 없이 앱을 검증한다."""
 
 import argparse
 import sys
@@ -7,9 +7,8 @@ from contextlib import ExitStack
 from math import isfinite
 from pathlib import Path
 
-from .adapter_factory import build_adapters
+from .adapter_factory import build_adapters, build_video_output
 from .adapters.inbound.streaming import run_frames
-from .adapters.outbound.frame_probe import FrameProbe
 from .settings import read_settings
 
 
@@ -29,13 +28,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         settings = read_settings(args.config)
         with ExitStack() as resources:
-            adapters = build_adapters(
-                settings, resources=resources, record_simulation_calls=False
+            adapters = build_adapters(settings, resources=resources)
+            video_output = build_video_output(
+                settings, adapters.clock, resources, log=sys.stderr, snapshots=args.snapshots
             )
             run_frames(
                 adapters,
                 settings,
-                FrameProbe(sys.stderr, args.snapshots),
+                video_output,
                 frame_count=args.frames,
                 fps=args.fps,
                 sync=args.sync,

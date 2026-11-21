@@ -5,19 +5,13 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from threading import Condition, Event
 from time import monotonic
-from typing import Protocol
 
 from dilemma_zone.adapter_factory import AdapterBindings
 from dilemma_zone.application.ports.camera.dto import CameraFrame
 from dilemma_zone.application.ports.camera.port import ReadCameraFramesPort
+from dilemma_zone.application.ports.video_output.port import VideoSink
 from dilemma_zone.bootstrap import build_application
 from dilemma_zone.settings import Settings
-
-
-class VideoSink(Protocol):
-    """출력 순번과 앱 시계에 맞춘 원본 영상 프레임을 받는다."""
-
-    def write_frame(self, sequence: int, frame: CameraFrame) -> None: ...
 
 
 class _AnalysisInput:

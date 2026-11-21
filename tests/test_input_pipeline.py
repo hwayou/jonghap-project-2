@@ -4,7 +4,7 @@ from dataclasses import FrozenInstanceError, replace
 from threading import Barrier, Event, Lock
 from typing import cast
 
-from dilemma_zone.adapters.simulation import (
+from simulation_fixtures import (
     InjectedModel,
     ManualClock,
     MemoryEvidence,
@@ -14,6 +14,7 @@ from dilemma_zone.adapters.simulation import (
     injected_models,
     synthetic_observations,
 )
+
 from dilemma_zone.application.inference_input_buffer import (
     InferenceInputBuffer,
     SensorInputs,

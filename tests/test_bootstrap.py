@@ -9,6 +9,13 @@ from tempfile import TemporaryDirectory
 from types import ModuleType
 from unittest.mock import Mock, create_autospec, patch
 
+from simulation_fixtures import (
+    InjectedConditionCalculator,
+    InjectedModel,
+    MemoryOutput,
+    SyntheticCamera,
+)
+
 from dilemma_zone.adapter_factory import build_adapters
 from dilemma_zone.adapter_plugins import AdapterContext
 from dilemma_zone.adapters.outbound.console import ConsoleOutput
@@ -16,17 +23,10 @@ from dilemma_zone.adapters.outbound.deceleration import (
     REFERENCE_DECELERATION,
     FixedDecelerationAdapter,
 )
-from dilemma_zone.adapters.simulation import (
-    InjectedConditionCalculator,
-    InjectedModel,
-    MemoryOutput,
-    SyntheticCamera,
-)
 from dilemma_zone.application.ports.model_inference.port import ModelInferencePort
 from dilemma_zone.application.ports.output.dto import OutputRequest
 from dilemma_zone.application.ports.speed.port import ReadSpeedObservationPort
 from dilemma_zone.bootstrap import build_application, run_application
-from dilemma_zone.demo import run_demo
 from dilemma_zone.headless import main as headless_main
 from dilemma_zone.settings import AdapterSettings, load_settings, read_settings
 
@@ -35,6 +35,10 @@ SIMULATION_CONFIG = Path(__file__).resolve().parent / "fixtures/simulation.toml"
 
 
 class BootstrapTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.resources = ExitStack()
+        self.addCleanup(self.resources.close)
+
     def test_cli_without_config_uses_the_default_config_path(self) -> None:
         with TemporaryDirectory() as directory:
             config = Path(directory) / "config.toml"
@@ -42,9 +46,39 @@ class BootstrapTests(unittest.TestCase):
             with patch("dilemma_zone.settings.DEFAULT_CONFIG_PATH", config):
                 self.assertEqual(load_settings([]), read_settings(config))
 
+    def test_evidence_saves_speed_observations_and_identifies_runs(self) -> None:
+        custom = SIMULATION_CONFIG.read_text().replace(
+            'evidence = "simulation_fixtures:build_evidence"',
+            'evidence = "dilemma_zone.adapters.outbound.evidence:JsonlEvidence"',
+        )
+        custom += '\n[adapter_options.evidence]\npath = "logs/observations.jsonl"\n'
+        with TemporaryDirectory() as directory:
+            config = Path(directory) / "config.toml"
+            config.write_text(custom)
+            settings = read_settings(config)
+            for _ in range(2):
+                with ExitStack() as resources, redirect_stdout(io.StringIO()):
+                    adapters = build_adapters(settings, resources=resources)
+                    run_application(build_application(adapters, settings))
+            log_path = config.parent / "logs/observations.jsonl"
+            rows = [json.loads(line) for line in log_path.read_text().splitlines()]
+
+        collected = [row for row in rows if row["operation"] == "collect"]
+        inferred = [row for row in rows if row["operation"] == "infer"]
+        self.assertEqual(
+            [row["hardware"]["speed"]["value"] for row in collected], [10.0, 10.0]
+        )
+        self.assertEqual(
+            [row["run_id"] for row in collected], [row["run_id"] for row in inferred]
+        )
+        self.assertEqual(len({row["run_id"] for row in collected}), 2)
+        self.assertEqual(
+            [row["models"][0]["frame_id"] for row in inferred], ["frame-1", "frame-1"]
+        )
+
     def test_simulation_configuration_builds_and_runs_one_shared_application(self) -> None:
         settings = read_settings(SIMULATION_CONFIG)
-        app = build_application(build_adapters(settings), settings)
+        app = build_application(build_adapters(settings, resources=self.resources), settings)
         output = io.StringIO()
         with redirect_stdout(output):
             run_application(app)
@@ -77,11 +111,11 @@ class BootstrapTests(unittest.TestCase):
                     "imu_enabled = true", f"imu_enabled = {str(imu_enabled).lower()}"
                 )
                 if not imu_enabled:
-                    custom = custom.replace('imu = "synthetic"', 'imu = "unused"')
+                    custom = custom.replace('imu = "simulation_fixtures:build_imu"', 'imu = "unused"')
                 path = Path(directory) / "settings.toml"
                 path.write_text(custom)
                 settings = read_settings(path)
-                adapters = build_adapters(settings)
+                adapters = build_adapters(settings, resources=self.resources)
                 self.assertEqual(adapters.imu is not None, imu_enabled)
                 app = build_application(adapters, settings)
                 with redirect_stdout(io.StringIO()):
@@ -97,7 +131,7 @@ class BootstrapTests(unittest.TestCase):
         custom = original.replace(
             'session_id = "test-session"', 'session_id = "configured-session"'
         )
-        custom = custom.replace('output = "console"', 'output = "memory"')
+        custom = custom.replace('output = "console"', 'output = "simulation_fixtures:build_output"')
         custom = custom.replace("max_frames = 8", "max_frames = 3")
         custom = custom.replace("[delivery]", "[delivery]\nrepeat_interval_ns = 100")
         with TemporaryDirectory() as directory:
@@ -106,7 +140,7 @@ class BootstrapTests(unittest.TestCase):
             settings = load_settings(["--config", str(path)])
         self.assertEqual(settings.buffer.max_frames, 3)
         self.assertEqual(settings.delivery.repeat_interval_ns, 100)
-        adapters = build_adapters(settings)
+        adapters = build_adapters(settings, resources=self.resources)
         self.assertIsInstance(adapters.output, MemoryOutput)
         app = build_application(adapters, settings)
         output = io.StringIO()
@@ -130,7 +164,7 @@ class BootstrapTests(unittest.TestCase):
                 with self.assertRaisesRegex(
                     ValueError, f"unsupported {field.name} adapter"
                 ):
-                    build_adapters(replace(settings, adapters=selected))
+                    build_adapters(replace(settings, adapters=selected), resources=self.resources)
 
     def test_configuration_rejects_wrong_types_and_missing_sections(self) -> None:
         original = SIMULATION_CONFIG.read_text()
@@ -151,7 +185,7 @@ class BootstrapTests(unittest.TestCase):
     def test_camera_file_path_replays_to_eof_without_camera_options(self) -> None:
         original = SIMULATION_CONFIG.read_text()
         custom = original.replace(
-            'camera = "synthetic"', 'camera = "fixtures/video/sample01.mp4"'
+            'camera = "simulation_fixtures:build_camera"', 'camera = "fixtures/video/sample01.mp4"'
         )
         capture = Mock()
         capture.isOpened.return_value = True
@@ -197,8 +231,8 @@ class BootstrapTests(unittest.TestCase):
 
     def test_adapter_plugins_receive_local_options_and_registered_model_id(self) -> None:
         original = SIMULATION_CONFIG.read_text()
-        custom = original.replace('camera = "synthetic"', 'camera = "board"')
-        custom = custom.replace('stopline = "injected"', 'model_2 = "stopline"')
+        custom = original.replace('camera = "simulation_fixtures:build_camera"', 'camera = "board"')
+        custom = custom.replace('stopline = "simulation_fixtures:build_model"', 'model_2 = "stopline"')
         custom += '\n[adapter_options.model_2]\nweights = "models/local.onnx"\n'
         closed: list[str] = []
 
@@ -219,7 +253,7 @@ class BootstrapTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "app.local.toml"
             path.write_text(custom)
-            baseline = build_adapters(read_settings(SIMULATION_CONFIG))
+            baseline = build_adapters(read_settings(SIMULATION_CONFIG), resources=self.resources)
             with (
                 patch("dilemma_zone.adapter_plugins.entry_points") as discover,
                 ExitStack() as resources,
@@ -248,13 +282,13 @@ class BootstrapTests(unittest.TestCase):
 
     def test_module_factories_receive_model_paths_for_their_roles(self) -> None:
         original = SIMULATION_CONFIG.read_text()
-        baseline = build_adapters(read_settings(SIMULATION_CONFIG))
+        baseline = build_adapters(read_settings(SIMULATION_CONFIG), resources=self.resources)
         selected = original.replace(
-            'speed = "synthetic"', 'speed = "configured_adapters:build_speed"'
+            'speed = "simulation_fixtures:build_speed"', 'speed = "configured_adapters:build_speed"'
         )
         for role in ("traffic", "stopline"):
             selected = selected.replace(
-                f'{role} = "injected"', f'{role} = "configured_adapters:build_model"'
+                f'{role} = "simulation_fixtures:build_model"', f'{role} = "configured_adapters:build_model"'
             )
         selected = selected.replace(
             'output = "console"', 'output = "configured_adapters:build_output"'
@@ -322,11 +356,11 @@ sample_hz = 2
     ) -> None:
         settings = read_settings(SIMULATION_CONFIG)
         settings = replace(
-            settings, adapters=replace(settings.adapters, output="memory")
+            settings, adapters=replace(settings.adapters, output="simulation_fixtures:build_output")
         )
         first_adapters, second_adapters = (
-            build_adapters(settings),
-            build_adapters(settings),
+            build_adapters(settings, resources=self.resources),
+            build_adapters(settings, resources=self.resources),
         )
         first = build_application(first_adapters, settings)
         second = build_application(second_adapters, settings)
@@ -339,13 +373,17 @@ sample_hz = 2
         run_application(second)
         self.assertEqual(second.store.snapshot().perception.input_sequence, 1)
 
-    def test_demo_uses_the_same_builder_to_run_all_four_cases(self) -> None:
+    def test_injected_algorithm_covers_all_four_cases(self) -> None:
         settings = read_settings(SIMULATION_CONFIG)
-        adapters = build_adapters(settings)
+        adapters = build_adapters(settings, resources=self.resources)
         assert isinstance(adapters.algorithm, InjectedConditionCalculator)
         output = io.StringIO()
         with redirect_stdout(output):
-            run_demo(build_application(adapters, settings), adapters.algorithm)
+            app = build_application(adapters, settings)
+            for can_stop, can_pass in ((True, False), (False, True), (True, True), (False, False)):
+                adapters.algorithm.can_stop = can_stop
+                adapters.algorithm.can_pass = can_pass
+                run_application(app)
         records = [json.loads(line) for line in output.getvalue().splitlines()]
         self.assertEqual(
             [r["judgement"] for r in records],
@@ -355,9 +393,9 @@ sample_hz = 2
     def test_console_does_not_display_a_stale_decision_as_current(self) -> None:
         settings = read_settings(SIMULATION_CONFIG)
         settings = replace(
-            settings, adapters=replace(settings.adapters, output="memory")
+            settings, adapters=replace(settings.adapters, output="simulation_fixtures:build_output")
         )
-        app = build_application(build_adapters(settings), settings)
+        app = build_application(build_adapters(settings, resources=self.resources), settings)
         run_application(app)
         snapshot = app.store.snapshot()
         self.assertIsNotNone(snapshot.decision)
@@ -385,7 +423,7 @@ sample_hz = 2
             deceleration_mps2=2.5,
         )
         adapters = replace(
-            build_adapters(settings), deceleration=FixedDecelerationAdapter(policy)
+            build_adapters(settings, resources=self.resources), deceleration=FixedDecelerationAdapter(policy)
         )
         app = build_application(adapters, settings)
         with redirect_stdout(io.StringIO()):
