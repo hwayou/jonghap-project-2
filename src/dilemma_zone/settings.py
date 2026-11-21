@@ -53,6 +53,7 @@ class Settings:
     imu_enabled: bool = True
     config_dir: Path = field(default_factory=Path.cwd)
     adapter_options: Mapping[str, Mapping[str, object]] = field(default_factory=dict)
+    model_paths: Mapping[str, Path] = field(default_factory=dict)
 
 
 def _section(data: Mapping[str, object], name: str) -> Mapping[str, object]:
@@ -107,9 +108,13 @@ def read_settings(path: Path | None = None) -> Settings:
     adapter_options = (
         _section(data, "adapter_options") if "adapter_options" in data else {}
     )
-    unknown_roles = adapter_options.keys() - {"camera", "model_1", "model_2"}
+    unknown_roles = adapter_options.keys() - {"camera", "speed", "model_1", "model_2"}
     if unknown_roles:
         raise ValueError(f"unsupported adapter_options roles: {sorted(unknown_roles)}")
+    model_paths = _section(data, "models") if "models" in data else {}
+    unknown_models = model_paths.keys() - {"traffic", "stopline", "speed"}
+    if unknown_models:
+        raise ValueError(f"unsupported models: {sorted(unknown_models)}")
     interval = (
         _integer(delivery, "repeat_interval_ns")
         if "repeat_interval_ns" in delivery
@@ -149,6 +154,9 @@ def read_settings(path: Path | None = None) -> Settings:
         config_dir=config_path.resolve().parent,
         adapter_options={
             role: _section(adapter_options, role) for role in adapter_options
+        },
+        model_paths={
+            name: Path(_string(model_paths, name)).expanduser() for name in model_paths
         },
     )
 

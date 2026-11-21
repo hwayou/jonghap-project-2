@@ -1,8 +1,9 @@
-"""카메라와 모델 패키지가 등록하는 팩터리의 실행 계약."""
+"""외부 어댑터 팩터리를 앱 세션에 연결한다."""
 
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from dataclasses import dataclass
+from importlib import import_module
 from importlib.metadata import entry_points
 from pathlib import Path
 from typing import cast
@@ -23,14 +24,20 @@ class AdapterContext:
 def load_adapter_factory(
     role: str, adapter_id: str
 ) -> Callable[[AdapterContext], object]:
-    """선택한 설치 패키지의 팩터리를 반환한다."""
-    name = f"{role}.{adapter_id}"
-    matches = entry_points(group="dilemma_zone.adapters", name=name)
-    if not matches:
-        raise ValueError(f"unsupported {role} adapter {adapter_id!r}: install {name!r}")
-    if len(matches) != 1:
-        raise ValueError(f"duplicate adapter entry point {name!r}")
-    factory = next(iter(matches)).load()
+    """모듈:팩터리 경로나 등록 ID에 해당하는 팩터리를 반환한다."""
+    module, separator, attribute = adapter_id.partition(":")
+    if separator:
+        if not module or not attribute.isidentifier():
+            raise ValueError(f"adapter {role} must use module:factory format")
+        factory = getattr(import_module(module), attribute, None)
+    else:
+        name = f"{role}.{adapter_id}"
+        matches = entry_points(group="dilemma_zone.adapters", name=name)
+        if not matches:
+            raise ValueError(f"unsupported {role} adapter {adapter_id!r}: install {name!r}")
+        if len(matches) != 1:
+            raise ValueError(f"duplicate adapter entry point {name!r}")
+        factory = next(iter(matches)).load()
     if not callable(factory):
-        raise TypeError(f"adapter entry point {name!r} must be a factory")
+        raise TypeError(f"adapter {role} {adapter_id!r} must be a factory")
     return cast(Callable[[AdapterContext], object], factory)

@@ -87,14 +87,16 @@ mypy src tests
 | 시각 | `manual`, `monotonic` |
 | 카메라 입력 (`camera`) | `synthetic`, 녹화 파일 경로, 설치한 카메라 어댑터 ID |
 | IMU 입력 (`imu`) | `synthetic` |
-| 속도 | `replay` |
+| 속도 (`speed`) | `synthetic`, 설치한 속도 어댑터 ID, `모듈:팩터리` |
 | 감속도 정책 (`deceleration_policy`) | `fixed` |
 | 모델 1·2 | `injected` 또는 설치한 모델 어댑터 ID |
 | 판정 알고리즘, 알림 | 각각 `injected`, `memory` |
 | 근거 기록 | `memory`, `none` |
 | 출력 | `console`, `memory` |
 
-예를 들어 `output = "memory"`로 바꾸면 콘솔 출력 대신 메모리에 출력 요청을 보관합니다. 기본 설정은 모의 주행용입니다. 카메라·모델 패키지의 등록과 보드별 설정은 [보드 실행 및 어댑터 연결](docs/board-integration.md)을 따릅니다.
+예를 들어 `output = "memory"`로 바꾸면 메모리에 출력 요청을 보관합니다. 기본 설정은 모의 주행용입니다. 카메라·속도·모델 패키지의 등록과 보드별 설정은 [보드 실행 및 어댑터 연결](docs/board-integration.md)을 따릅니다.
+
+`[models]`에는 `traffic`, `stopline`, `speed` 파일 경로를 지정할 수 있습니다. 외부 어댑터는 해당 역할의 경로를 `context.options["model_path"]`로 받습니다.
 
 감속도는 `[deceleration_policy]`에서 값(`deceleration_mps2`)·버전·출처·적용 조건을 함께 설정합니다. 기본 고정 어댑터는 [FHWA Traffic Signal Timing Manual, 5.3.2절](https://ops.fhwa.dot.gov/publications/fhwahop08024/chapter5.htm)의 황색신호 대응 기준 10 ft/s²를 3.048 m/s²로 환산한 정책을 반환합니다. 노면·경사·차량별 제동 능력을 추정하거나 보장하는 값은 아닙니다. `applicability`는 명시한 가정이며 센서로 확인한 적용 여부가 아닙니다.
 

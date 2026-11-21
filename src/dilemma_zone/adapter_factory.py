@@ -91,17 +91,33 @@ def build_adapters(
         factory = load_adapter_factory(role, adapter_id)
         if resources is None:
             raise ValueError(f"external {role} adapter requires a session resource stack")
+        options = dict(settings.adapter_options.get(role, {}))
+        model_name = {
+            "model_1": "traffic",
+            "model_2": "stopline",
+            "speed": "speed",
+        }.get(role)
+        model_path = (
+            settings.model_paths.get(model_name) if model_name is not None else None
+        )
+        if model_path is not None:
+            options["model_path"] = str(settings.config_dir / model_path)
         adapter = factory(
             AdapterContext(
                 session_id=settings.session_id,
                 clock=clock,
                 config_dir=settings.config_dir,
-                options=settings.adapter_options.get(role, {}),
+                options=options,
                 resources=resources,
                 model_id=model_id,
             ),
         )
-        method = "read_frames" if model_id is None else "infer"
+        method = {
+            "camera": "read_frames",
+            "speed": "read_speed",
+            "model_1": "infer",
+            "model_2": "infer",
+        }[role]
         if not callable(getattr(adapter, method, None)):
             raise TypeError(f"adapter {role}.{adapter_id} must implement {method}()")
         return adapter
@@ -153,7 +169,11 @@ def build_adapters(
             if settings.imu_enabled
             else None
         ),
-        speed=_select("speed", selected.speed, {"replay": source}),
+        speed=(
+            source()
+            if selected.speed in ("synthetic", "replay")
+            else cast(ReadSpeedObservationPort, external("speed", selected.speed))
+        ),
         models={
             model_id: (
                 models()[model_id]

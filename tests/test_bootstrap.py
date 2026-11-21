@@ -6,6 +6,7 @@ from dataclasses import fields, replace
 from importlib.metadata import EntryPoint
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import ModuleType
 from unittest.mock import Mock, create_autospec, patch
 
 from dilemma_zone.adapter_factory import build_adapters
@@ -18,7 +19,9 @@ from dilemma_zone.adapters.simulation import (
     MemoryOutput,
     SyntheticCamera,
 )
+from dilemma_zone.application.ports.model_inference.port import ModelInferencePort
 from dilemma_zone.application.ports.output.dto import OutputRequest
+from dilemma_zone.application.ports.speed.port import ReadSpeedObservationPort
 from dilemma_zone.bootstrap import build_application, run_application
 from dilemma_zone.demo import run_demo
 from dilemma_zone.headless import main as headless_main
@@ -235,6 +238,65 @@ class BootstrapTests(unittest.TestCase):
                 run_application(app)
                 self.assertEqual(len(app.store.snapshot().perception.results), 2)
         self.assertEqual(closed, ["stopline", "camera"])
+
+    def test_module_factories_receive_model_paths_for_their_roles(self) -> None:
+        original = SIMULATION_CONFIG.read_text()
+        baseline = build_adapters(read_settings(SIMULATION_CONFIG))
+        selected = original.replace(
+            'speed = "synthetic"', 'speed = "configured_adapters:build_speed"'
+        )
+        for role in ("model_1", "model_2"):
+            selected = selected.replace(
+                f'{role} = "injected"', f'{role} = "configured_adapters:build_model"'
+            )
+        selected += """
+[models]
+traffic = "models/traffic/model.onnx"
+stopline = "models/stopline/model.onnx"
+speed = "models/speed/model.onnx"
+
+[adapter_options.speed]
+sample_hz = 2
+"""
+        contexts: dict[str, AdapterContext] = {}
+
+        def build_speed(context: AdapterContext) -> ReadSpeedObservationPort:
+            contexts["speed"] = context
+            return baseline.speed
+
+        def build_model(context: AdapterContext) -> ModelInferencePort:
+            assert context.model_id is not None
+            contexts[context.model_id] = context
+            return baseline.models[context.model_id]
+
+        module = ModuleType("configured_adapters")
+        module.__dict__.update(build_speed=build_speed, build_model=build_model)
+        with TemporaryDirectory() as directory:
+            config = Path(directory).resolve() / "config.toml"
+            config.write_text(selected)
+            settings = read_settings(config)
+            with (
+                patch.dict("sys.modules", {module.__name__: module}),
+                ExitStack() as resources,
+                redirect_stdout(io.StringIO()),
+            ):
+                adapters = build_adapters(settings, resources=resources)
+                app = build_application(adapters, settings)
+                run_application(app)
+                self.assertEqual(len(app.store.snapshot().perception.results), 2)
+                self.assertIs(adapters.speed, baseline.speed)
+
+            for role, model in (
+                ("speed", "speed"),
+                ("model-1", "traffic"),
+                ("model-2", "stopline"),
+            ):
+                self.assertEqual(
+                    contexts[role].options["model_path"],
+                    str(config.parent / "models" / model / "model.onnx"),
+                )
+        self.assertEqual(contexts["speed"].options["sample_hz"], 2)
+        self.assertIsNone(contexts["speed"].model_id)
 
     def test_missing_configuration_file_reports_a_cli_error(self) -> None:
         error = io.StringIO()

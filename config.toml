@@ -14,7 +14,8 @@ clock = "monotonic"
 # 녹화로 검증할 때는 카메라 값에 fixtures/video/sample01.mp4 같은 경로를 지정한다.
 camera = "synthetic"
 imu = "synthetic"
-speed = "replay"
+# 외부 속도 어댑터는 board_speed:build처럼 모듈과 팩터리를 지정한다.
+speed = "synthetic"
 model_1 = "injected"
 model_2 = "injected"
 algorithm = "injected"
@@ -22,6 +23,12 @@ deceleration_policy = "fixed"
 notification = "memory"
 output = "console"
 evidence = "none"
+
+[models]
+# 선택한 모델 어댑터가 사용하는 가중치 경로다. 경로는 이 파일 기준이다.
+traffic = "models/traffic/model/traffic_v2_yolox_nano_lite_960x416.onnx"
+stopline = "models/stopline/model/stopline71621_mnv2_deeplabv3lite_960x416.onnx"
+speed = "models/speed/model/nuimages-l1.onnx"
 
 [buffer]
 max_frames = 8

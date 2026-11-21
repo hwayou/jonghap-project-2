@@ -37,13 +37,14 @@ camera = "fixtures/video/sample01.mp4"
 ./run --frames 60
 ```
 
-## 카메라·모델 패키지 등록
+## 카메라·속도·모델 패키지 등록
 
 각 담당자는 맡은 어댑터의 팩터리를 Python 패키지에 등록합니다. 아래는 등록 키의 예시입니다. 각 패키지의 `pyproject.toml`에는 해당 패키지가 제공하는 키만 넣습니다.
 
 ```toml
 [project.entry-points."dilemma_zone.adapters"]
 "camera.board" = "board_camera:build"
+"speed.board" = "board_speed:build"
 "model_1.traffic" = "traffic_model:build"
 "model_2.stopline" = "stopline_model:build"
 ```
@@ -53,26 +54,32 @@ camera = "fixtures/video/sample01.mp4"
 | 역할 | 반환 타입과 계약 |
 | --- | --- |
 | 카메라 | [`ReadCameraFramesPort`](../src/dilemma_zone/application/ports/camera/port.py)를 구현합니다. `CameraFrame`에 같은 촬영 묶음의 RGB·depth와 보정 ID를 담습니다. `context.session_id`와 `context.clock.now()`의 시계 기준을 사용해 수신·정렬 시각을 기록합니다. 장치의 새 프레임이 없을 때는 빈 튜플을 반환합니다. |
+| 속도 | [`ReadSpeedObservationPort`](../src/dilemma_zone/application/ports/speed/port.py)를 구현합니다. m/s 단위의 속력과 측정 시각을 담은 관측을 반환합니다. |
 | 신호등·정지선 | [`ModelInferencePort`](../src/dilemma_zone/application/ports/model_inference/port.py)를 구현합니다. `ModelResult`에 `context.model_id`, `model_input.sequence`, 프레임 ID와 촬영 시각(`aligned_at` 또는 `source_at`)을 반환합니다. |
 
 장치나 모델에 종료 호출이 필요하면 팩터리에서 `context.resources.callback(adapter.close)`로 등록합니다. 앱은 선택한 팩터리를 세션 시작 시 한 번 호출하고 세션 종료 후 등록된 자원을 닫습니다. 카메라 읽기와 모델 실행은 동기 호출이므로, 장치 단절이나 오류를 감지하면 각 어댑터가 반환하거나 예외를 올려야 합니다.
 
 ## 보드 로컬 설정
 
-각 어댑터를 `./run`과 같은 Python 환경에 설치합니다. `config.toml`의 `[adapters]`에서 해당 역할에 설치한 어댑터를 지정합니다. 예를 들어 `camera = "board"`를 먼저 검증하고, 신호등은 `model_1 = "traffic"`으로 연결합니다. 다음처럼 각 역할의 파일·장치 옵션을 같은 파일에 넣습니다.
+각 어댑터를 `./run`과 같은 Python 환경에 설치합니다. `config.toml`의 `[adapters]`에서 해당 역할의 등록 ID나 `모듈:팩터리` 경로를 지정합니다. 위 예시에서 속도 어댑터는 `speed = "board"` 또는 `speed = "board_speed:build"`로 연결할 수 있습니다.
 
 ```toml
+[adapters]
+camera = "board"
+speed = "board_speed:build"
+model_1 = "traffic"
+model_2 = "stopline"
+
+[models]
+traffic = "models/traffic/model/traffic_v2_yolox_nano_lite_960x416.onnx"
+stopline = "models/stopline/model/stopline71621_mnv2_deeplabv3lite_960x416.onnx"
+speed = "models/speed/model/nuimages-l1.onnx"
+
 [adapter_options.camera]
 device = "/dev/video0"
-
-[adapter_options.model_1]
-model_path = "models/traffic/model.onnx"
-
-[adapter_options.model_2]
-model_path = "models/stopline/model.onnx"
 ```
 
-옵션 이름은 각 어댑터가 정합니다. 팩터리는 `context.options`에서 값을 읽고, 상대 경로는 `context.config_dir`를 기준으로 해석합니다.
+`[models]`의 `traffic`, `stopline`, `speed`는 각각 `model_1`, `model_2`, `speed` 팩터리의 `context.options["model_path"]`에 전달합니다. 앱이 설정 파일 위치를 기준으로 모델 경로를 해석합니다. 별도 모델 파일이 필요한 역할의 경로만 지정할 수 있습니다. 장치 번호 같은 옵션의 이름은 각 팩터리가 정합니다.
 
 ```bash
 ./run --frames 60 > states.jsonl 2> frames.jsonl
