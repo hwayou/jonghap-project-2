@@ -1,0 +1,65 @@
+# 보드 실행 및 어댑터 연결
+
+## 디스플레이 없이 확인
+
+Linux 보드에 저장소를 복제하고 Python 3.12 이상을 사용합니다. 저장소 루트의 `./run`은
+[board.toml](../src/dilemma_zone/board.toml)의 모의 RGB·depth와 주입 모델·판정 결과로 실행됩니다.
+
+```bash
+./run --frames 12 --fps 30 --snapshots board-frames > states.jsonl 2> frames.jsonl
+```
+
+- `frames.jsonl`의 `sequence`와 `frame_id`가 증가하는지 확인합니다. 번호의 간격은 출력 작업자가 건너뛴 캡처를 보여줍니다. `output_monotonic_ns` 간격으로 출력 주기를 봅니다.
+- `states.jsonl`에서 `models`의 모델 버전과 입력 `frame_id`, `inference_issues`를 확인합니다. 기본 모드에서는 출력과 분석이 각 작업자의 최신 프레임으로 진행됩니다. `--sync`를 붙이면 한 프레임의 분석을 마친 뒤 그 프레임을 출력합니다.
+- `board-frames`의 PPM을 PC로 가져와 픽셀을 확인합니다. 모의 프레임은 2×2 RGB이며 빨강·초록·파랑과 프레임마다 값이 달라지는 픽셀로 구성됩니다. 실물 카메라에서 타이밍을 측정할 때는 `--snapshots`를 생략해 파일 쓰기의 영향을 줄일 수 있습니다.
+
+기본 보드 설정은 호스트 단조 시계를 사용합니다. 같은 시계로 정렬한 실물 카메라 입력을 연결하면 `output_monotonic_ns - captured_at_ns`로 캡처부터 출력 어댑터까지의 시간을 계산할 수 있습니다. 실제 패널 표시 지연은 디스플레이를 연결해 따로 측정합니다.
+
+## 카메라·모델 패키지 등록
+
+각 담당자는 맡은 어댑터의 팩터리를 Python 패키지에 등록합니다. 아래는 등록 키의 예시입니다. 각 패키지의 `pyproject.toml`에는 해당 패키지가 제공하는 키만 넣습니다.
+
+```toml
+[project.entry-points."dilemma_zone.adapters"]
+"camera.board" = "board_camera:build"
+"model_1.traffic" = "traffic_model:build"
+"model_2.stopline" = "stopline_model:build"
+```
+
+팩터리 `build(context)`에는 [AdapterContext](../src/dilemma_zone/adapter_plugins.py)가 전달됩니다.
+
+| 역할 | 반환 타입과 계약 |
+| --- | --- |
+| 카메라 | [`ReadCameraFramesPort`](../src/dilemma_zone/application/ports/camera/port.py)를 구현합니다. `CameraFrame`에 같은 촬영 묶음의 RGB·depth와 보정 ID를 담습니다. `context.session_id`와 `context.clock.now()`의 시계 기준을 사용해 수신·정렬 시각을 기록합니다. 장치의 새 프레임이 없을 때는 빈 튜플을 반환합니다. |
+| 신호등·정지선 | [`ModelInferencePort`](../src/dilemma_zone/application/ports/model_inference/port.py)를 구현합니다. `ModelResult`에 `context.model_id`, `model_input.sequence`, 프레임 ID와 촬영 시각(`aligned_at` 또는 `source_at`)을 반환합니다. |
+
+장치나 모델에 종료 호출이 필요하면 팩터리에서 `context.resources.callback(adapter.close)`로 등록합니다. 앱은 선택한 팩터리를 세션 시작 시 한 번 호출하고 세션 종료 후 등록된 자원을 닫습니다. 카메라 읽기와 모델 실행은 동기 호출이므로, 장치 단절이나 오류를 감지하면 각 어댑터가 반환하거나 예외를 올려야 합니다.
+
+## 보드 로컬 설정
+
+각 어댑터를 `./run`과 같은 Python 환경에 설치합니다. 저장소 루트에서 다음과 같이 설정을 복사합니다.
+
+```bash
+cp src/dilemma_zone/board.toml app.local.toml
+```
+
+`app.local.toml`의 기존 `[adapters]`에서 설치한 역할의 값만 바꿉니다. 예를 들어 `camera = "board"`를 먼저 검증하고, 신호등은 `model_1 = "traffic"`으로 연결합니다. 각 역할의 파일·장치 옵션은 파일 끝에 넣습니다.
+
+```toml
+[adapter_options.camera]
+device = "/dev/video0"
+
+[adapter_options.model_1]
+model_path = "models/traffic/model.onnx"
+
+[adapter_options.model_2]
+model_path = "models/stopline/model.onnx"
+```
+
+옵션 이름은 각 어댑터가 정합니다. 팩터리는 `context.options`에서 값을 읽고, 상대 경로는 `context.config_dir`를 기준으로 해석합니다. `app.local.toml`과 루트의 `.local-models/`는 Git이 무시합니다. 가중치 파일을 `.local-models/`에 두면 설정에도 같은 상대 경로를 적습니다.
+
+```bash
+./run --config app.local.toml --frames 60 > states.jsonl 2> frames.jsonl
+```
+
+어댑터를 하나씩 활성화하고, 담당자가 입력 장치·모델 버전·프레임 로그와 보드 실행 결과를 PR에 기록합니다.

@@ -87,22 +87,36 @@ mypy src tests
 
 | 역할 | 설정에서 선택할 이름 |
 | --- | --- |
-| 시각 | `manual` |
-| 카메라 입력 (`camera`) | `synthetic` |
+| 시각 | `manual`, `monotonic` |
+| 카메라 입력 (`camera`) | `synthetic` 또는 설치한 카메라 어댑터 ID |
 | IMU 입력 (`imu`) | `synthetic` |
 | 속도 | `replay` |
 | 감속도 정책 (`deceleration_policy`) | `fixed` |
-| 모델 1·2, 판정 알고리즘 | `injected` |
-| 알림·근거 기록 | `memory` |
+| 모델 1·2 | `injected` 또는 설치한 모델 어댑터 ID |
+| 판정 알고리즘, 알림 | 각각 `injected`, `memory` |
+| 근거 기록 | `memory`, `none` |
 | 출력 | `console`, `memory` |
 
-예를 들어 `output = "memory"`로 바꾸면 콘솔 출력 대신 메모리에 출력 요청을 보관합니다. 새 어댑터를 구현하면 `adapter_factory.py`의 해당 역할에 생성 함수를 등록하고 설정에서 선택합니다. 지원하지 않는 이름은 오류로 알립니다. 기본 설정은 시험용이며 실제 차량의 운영 기준값은 아닙니다.
+예를 들어 `output = "memory"`로 바꾸면 콘솔 출력 대신 메모리에 출력 요청을 보관합니다. 기본 설정은 모의 주행용입니다. 카메라·모델 패키지의 등록과 보드별 설정은 [보드 실행 및 어댑터 연결](docs/board-integration.md)을 따릅니다.
 
 감속도는 `[deceleration_policy]`에서 값(`deceleration_mps2`)·버전·출처·적용 조건을 함께 설정합니다. 기본 고정 어댑터는 [FHWA Traffic Signal Timing Manual, 5.3.2절](https://ops.fhwa.dot.gov/publications/fhwahop08024/chapter5.htm)의 황색신호 대응 기준 10 ft/s²를 3.048 m/s²로 환산한 정책을 반환합니다. 노면·경사·차량별 제동 능력을 추정하거나 보장하는 값은 아닙니다. `applicability`는 명시한 가정이며 센서로 확인한 적용 여부가 아닙니다.
 
 기존 TOML의 `[parameters].deceleration_mps2`는 `[deceleration_policy]`로 옮기고 `[adapters]`에 `deceleration_policy = "fixed"`를 추가해야 합니다. 외부 알고리즘은 `request.deceleration_policy.deceleration_mps2`를 읽고, 결과의 `deceleration_policy_version`에 요청한 정책 버전을 반환합니다.
 
 [application]의 `imu_enabled`를 `false`로 바꾸면 IMU 어댑터를 생성하지 않고 두 모델에 RGB·depth 프레임과 빈 IMU 표본 튜플을 전달합니다. `true`(생략 시 기본값)에서는 프레임과 대응하는 IMU 표본이 준비되면 추론합니다. IMU의 효과를 비교할 때는 같은 기록을 두 설정으로 실행하고 두 실행에 모두 포함된 프레임을 비교합니다.
+
+### 보드에서 화면 없이 실행
+
+저장소 루트에서 `./run`을 실행하면 [보드용 모의 설정](src/dilemma_zone/board.toml)으로
+프레임을 60장 캡처합니다. Python 3.12 이상을 준비하면 바로 실행할 수 있습니다.
+프레임 로그는 표준 오류, 판정과 추론 결과는 표준 출력에 JSON 한 줄씩 기록합니다.
+
+```bash
+./run --frames 12 --snapshots board-frames > states.jsonl 2> frames.jsonl
+```
+
+기본 모드는 캡처와 원본 영상 출력을 추론과 별도 작업에서 진행합니다. `--sync`는
+프레임마다 분석을 끝낸 뒤 출력합니다. [출력 검증 기준과 설치 어댑터 연결 방법](docs/board-integration.md)을 확인할 수 있습니다.
 
 ### 현재 구현의 계약
 
@@ -124,6 +138,6 @@ mypy src tests
 - 실제 카메라·IMU·GPS 속도계, AI 모델 두 개, 딜레마존 알고리즘과 출력 어댑터 연결. 입력·모델 결과 DTO는 현재 흐름을 연결하기 위한 초기 계약이며 최종 필드는 담당자와 확정합니다.
 - [#63](https://github.com/hwayou/jonghap-project-2/issues/63)에서 유효기간·허용 시차·복구 한계·반복 주기·판정 매개변수와 출처 확정. 생성자에 값을 주입하며 내장 실차 기준값은 없습니다.
 - 현재 빨강·초록, 황색시간 종료, 정지선 도달은 판정 구간 밖으로 처리합니다. 확인된 황색 시작 시각이 없는 최초 관측은 판단불가입니다. 이 초기 동작과 지연 결과 폐기·복구 시간 제한은 #63의 정책 확정 시 재검토합니다.
-- 실제 런타임의 수집·추론·판정 주기, 알림 폴링 또는 메시지 큐, 시간 제한·재시도·취소 처리 구성. 수집과 추론의 진입점·잠금은 분리돼 있습니다. 실행 예제는 순차 호출하며 실제 스케줄러는 아직 없습니다. 모델 어댑터는 동기 호출을 반환하거나 예외를 발생시키기 전에 해당 입력의 사용을 마쳐야 합니다.
+- 실시간 IMU·속도의 독립 수집 주기, 알림 전달과 장치 호출의 시간 제한·재시도·취소 구성. 보드 검증 실행기의 분석 작업자는 프레임을 뽑을 때마다 수집부터 상태 출력까지 순차 호출합니다. 모델 어댑터는 동기 호출을 반환하거나 예외를 발생시키기 전에 해당 입력의 사용을 마쳐야 합니다.
 - [#80](https://github.com/hwayou/jonghap-project-2/pull/80)의 원천 DTO와 앱 소유 관측 계약 사이의 변환 어댑터 검토. 현재 구현은 미병합 DTO 코드에 의존하지 않습니다.
 - 실제 판정 어댑터를 연결한 DZ-AT-01~11 검증과 인식·추정·실차 성능 평가. 현재 시험은 synthetic 입력과 주입한 알고리즘 결과로 앱의 동작을 검증합니다.
