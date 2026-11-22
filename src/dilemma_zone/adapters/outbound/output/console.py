@@ -2,6 +2,7 @@
 
 import json
 
+from dilemma_zone.adapter_plugins import AdapterContext
 from dilemma_zone.application.ports.output.dto import OutputRequest
 
 
@@ -62,3 +63,7 @@ class ConsoleOutput:
                 }
             )
         )
+
+
+def build(context: AdapterContext) -> ConsoleOutput:
+    return ConsoleOutput()

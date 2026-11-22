@@ -1,5 +1,6 @@
 """평지와 일정 감속을 가정하는 정지·통과 조건 계산 어댑터."""
 
+from dilemma_zone.adapter_plugins import AdapterContext
 from dilemma_zone.application.ports.common.dto import Issue
 from dilemma_zone.application.ports.dilemma_zone_conditions.dto import (
     DilemmaZoneInput,
@@ -33,3 +34,7 @@ class KinematicConditions:
             configuration_version=parameters.version,
             deceleration_policy_version=request.deceleration_policy.version,
         )
+
+
+def build(context: AdapterContext) -> KinematicConditions:
+    return KinematicConditions()

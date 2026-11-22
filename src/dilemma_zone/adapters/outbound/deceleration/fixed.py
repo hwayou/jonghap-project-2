@@ -1,8 +1,8 @@
 """고정 감속값과 적용 근거를 제공한다."""
 
+from dilemma_zone.adapter_plugins import AdapterContext
 from dilemma_zone.application.ports.common.dto import DrivingContext
 from dilemma_zone.application.ports.deceleration.dto import DecelerationPolicy
-
 
 REFERENCE_DECELERATION = DecelerationPolicy(
     version="fhwa-yellow-reference-v1",
@@ -26,3 +26,7 @@ class FixedDecelerationAdapter:
 
     def read_deceleration_value(self, context: DrivingContext) -> DecelerationPolicy:
         return self._policy
+
+
+def build(context: AdapterContext) -> FixedDecelerationAdapter:
+    return FixedDecelerationAdapter()

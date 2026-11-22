@@ -3,39 +3,22 @@
 from importlib import import_module
 from math import isfinite
 from pathlib import Path
-from threading import Lock
 
+from dilemma_zone.adapter_plugins import AdapterContext
 from dilemma_zone.application.ports.camera.dto import CameraFrame, DepthImage, RgbImage
 from dilemma_zone.application.ports.clock.port import ClockPort
 from dilemma_zone.application.ports.common.dto import ObservationMeta, TimePoint
 
+from ..clock._replay import ReplayFrameClock
 
 VIDEO_SUFFIXES = {".avi", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".webm"}
 
 
 def is_video_path(selection: str) -> bool:
-    """디렉터리를 포함한 경로나 일반 영상 확장자가 있는 파일명을 고른다."""
-    return "/" in selection or Path(selection).suffix.lower() in VIDEO_SUFFIXES
-
-
-class ReplayFrameClock:
-    """동기 재생 중 마지막으로 디코딩한 프레임의 영상 시각을 제공한다."""
-
-    def __init__(self, session_id: str) -> None:
-        self._at = TimePoint(clock_id=f"video:{session_id}", ns=0)
-        self._lock = Lock()
-
-    def now(self) -> TimePoint:
-        with self._lock:
-            return self._at
-
-    def advance_to(self, at: TimePoint) -> None:
-        with self._lock:
-            if at.clock_id != self._at.clock_id or at.ns < self._at.ns:
-                raise ValueError(
-                    "replay frame time must advance on the same video clock"
-                )
-            self._at = at
+    """어댑터 소스 파일과 구별해 재생할 영상 경로를 고른다."""
+    return not selection.endswith(".py") and (
+        "/" in selection or Path(selection).suffix.lower() in VIDEO_SUFFIXES
+    )
 
 
 class VideoFileCamera:
@@ -117,3 +100,19 @@ class VideoFileCamera:
 
     def close(self) -> None:
         self._capture.release()
+
+
+def build(context: AdapterContext) -> VideoFileCamera:
+    path = context.options.get("path")
+    if not isinstance(path, str) or not path.strip():
+        raise ValueError(
+            "동영상 파일 경로를 [adapter_options.camera].path에 지정하세요"
+        )
+    camera = VideoFileCamera(
+        path,
+        context.clock,
+        config_dir=context.config_dir,
+        session_id=context.session_id,
+    )
+    context.resources.callback(camera.close)
+    return camera

@@ -2,6 +2,7 @@
 
 from time import monotonic_ns
 
+from dilemma_zone.adapter_plugins import AdapterContext
 from dilemma_zone.application.ports.common.dto import TimePoint
 
 
@@ -11,3 +12,7 @@ class MonotonicClock:
 
     def now(self) -> TimePoint:
         return TimePoint(clock_id=self.clock_id, ns=monotonic_ns())
+
+
+def build(context: AdapterContext) -> MonotonicClock:
+    return MonotonicClock(context.clock.now().clock_id)

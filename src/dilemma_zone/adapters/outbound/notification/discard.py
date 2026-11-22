@@ -1,5 +1,6 @@
 """선택한 실행 환경에서 알림을 소비하는 어댑터."""
 
+from dilemma_zone.adapter_plugins import AdapterContext
 from dilemma_zone.application.ports.notification.dto import NotificationRequest
 
 
@@ -8,3 +9,7 @@ class DiscardNotifications:
 
     def notify(self, request: NotificationRequest) -> None:
         pass
+
+
+def build(context: AdapterContext) -> DiscardNotifications:
+    return DiscardNotifications()

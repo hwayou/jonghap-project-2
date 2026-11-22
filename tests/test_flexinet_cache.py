@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from simulation_fixtures import ManualClock, SyntheticCamera
 
 from dilemma_zone.adapter_plugins import AdapterContext
-from dilemma_zone.adapters.outbound.flexinet_speed import FlexiNetSpeed
+from dilemma_zone.adapters.outbound.speed._flexinet import FlexiNetSpeed
 from dilemma_zone.application.ports.common.dto import TimePoint
 from dilemma_zone.application.ports.speed.dto import (
     CenterFrameSpeed,
@@ -40,7 +40,7 @@ class FlexiNetCacheTests(unittest.TestCase):
                 resources=resources,
             )
             with patch(
-                "dilemma_zone.adapters.outbound.flexinet_speed.cpu_session",
+                "dilemma_zone.adapters.outbound.speed._flexinet.cpu_session",
                 return_value=session,
             ):
                 adapter = FlexiNetSpeed(context)

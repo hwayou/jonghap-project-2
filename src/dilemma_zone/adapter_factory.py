@@ -25,13 +25,8 @@ from dilemma_zone.application.ports.speed.port import (
 )
 
 from .adapter_plugins import AdapterContext, load_adapter_factory
-from .adapters.outbound.console import ConsoleOutput
-from .adapters.outbound.deceleration import FixedDecelerationAdapter
-from .adapters.outbound.evidence import DiscardEvidence
-from .adapters.outbound.kinematic import KinematicConditions
-from .adapters.outbound.monotonic_clock import MonotonicClock
-from .adapters.outbound.notification import DiscardNotifications
-from .adapters.outbound.video_file import ReplayFrameClock, VideoFileCamera, is_video_path
+from .adapters.outbound.camera import video_file
+from .adapters.outbound.clock._replay import ReplayFrameClock
 from .settings import MODEL_ROLES, Settings
 
 PORT_METHODS = {
@@ -68,13 +63,6 @@ class AdapterBindings:
     evidence: EvidencePort
 
 
-def _builtin[T](
-    implementation: type[T], build: Callable[[], T], *legacy_names: str
-) -> dict[str, Callable[[], T]]:
-    path = f"{implementation.__module__}:{implementation.__name__}"
-    return dict.fromkeys((path, *legacy_names), build)
-
-
 @dataclass(frozen=True, slots=True)
 class _ConfiguredStartClock:
     initial_time: TimePoint
@@ -89,17 +77,33 @@ def build_adapters(
     resources: ExitStack | None = None,
     sync: bool = False,
 ) -> AdapterBindings:
-    """설정에서 지정한 어댑터를 생성한다. 지원하지 않는 이름이면 ValueError를 일으킨다."""
+    """실행 모드에 맞는 어댑터를 조립한다. sync 파일 재생 세션은 영상 시계를 공유한다."""
     selected = settings.adapters
+    camera_path = selected.camera if video_file.is_video_path(selected.camera) else None
+    camera_factory = (
+        video_file.build
+        if camera_path is not None
+        else load_adapter_factory(
+            "camera", selected.camera, config_dir=settings.config_dir
+        )
+    )
+    file_input = camera_factory is video_file.build
     clock: ClockPort = _ConfiguredStartClock(settings.clock)
 
-    def external(role: str, adapter_id: str) -> object:
-        factory = load_adapter_factory(role, adapter_id)
-        if resources is None:
-            raise ValueError(
-                f"external {role} adapter requires a session resource stack"
+    def build(
+        role: str,
+        adapter_id: str,
+        factory: Callable[[AdapterContext], object] | None = None,
+    ) -> object:
+        if factory is None:
+            factory = load_adapter_factory(
+                role, adapter_id, config_dir=settings.config_dir
             )
+        if resources is None:
+            raise ValueError(f"{role} adapter requires a session resource stack")
         options = dict(settings.adapter_options.get(role, {}))
+        if role == "camera" and camera_path is not None:
+            options["path"] = camera_path
         model_path = settings.model_paths.get(role)
         video_speed = role == "speed" and model_path is not None
         if model_path is not None:
@@ -121,78 +125,41 @@ def build_adapters(
             raise TypeError(f"adapter {role}.{adapter_id} must implement {method}()")
         return adapter
 
-    def select[T](role: str, builtins: Mapping[str, Callable[[], T]]) -> T:
-        name = getattr(selected, role)
-        build = builtins.get(name)
-        return build() if build is not None else cast(T, external(role, name))
-
-    if sync and is_video_path(selected.camera):
+    if file_input and sync:
         clock = ReplayFrameClock(settings.session_id)
     else:
-        clock = select(
-            "clock",
-            _builtin(
-                MonotonicClock, lambda: MonotonicClock(settings.clock.clock_id), "monotonic"
-            ),
-        )
-
-    camera: ReadCameraFramesPort
-    if is_video_path(selected.camera):
-        if resources is None:
-            raise ValueError("video file camera requires a session resource stack")
-        file_camera = VideoFileCamera(
-            selected.camera,
-            clock,
-            config_dir=settings.config_dir,
-            session_id=settings.session_id,
-        )
-        resources.callback(file_camera.close)
-        camera = file_camera
-    else:
-        camera = cast(ReadCameraFramesPort, external("camera", selected.camera))
+        clock = cast(ClockPort, build("clock", selected.clock))
+    camera = cast(
+        ReadCameraFramesPort, build("camera", selected.camera, camera_factory)
+    )
 
     imu = None
     if settings.imu_enabled:
         if selected.imu is None:
             raise ValueError("IMU is enabled but no IMU adapter was selected")
-        imu = cast(ReadImuSamplesPort, external("imu", selected.imu))
+        imu = cast(ReadImuSamplesPort, build("imu", selected.imu))
 
-    speed_factory = selected.speed
-    # 구 설정의 기본 구현 경로도 [models].speed 하나로 전환할 수 있다.
-    if speed_factory in (
-        "dilemma_zone.adapters.outbound.speed:UnavailableSpeed",
-        "dilemma_zone.adapters.outbound.flexinet_speed:FlexiNetSpeed",
-    ):
-        speed_factory = "dilemma_zone.adapters.outbound.speed:build_speed"
     return AdapterBindings(
         clock=clock,
         camera=camera,
         imu=imu,
         speed=cast(
             ReadSpeedObservationPort | EstimateSpeedPort,
-            external("speed", speed_factory),
+            build("speed", selected.speed),
         ),
         models={
-            role: cast(ModelInferencePort, external(role, getattr(selected, role)))
+            role: cast(ModelInferencePort, build(role, getattr(selected, role)))
             for role in MODEL_ROLES
         },
-        algorithm=select(
-            "algorithm", _builtin(KinematicConditions, KinematicConditions)
+        algorithm=cast(
+            CalculateDilemmaZoneConditionsPort, build("algorithm", selected.algorithm)
         ),
-        deceleration=select(
-            "deceleration",
-            _builtin(FixedDecelerationAdapter, FixedDecelerationAdapter, "fixed"),
+        deceleration=cast(
+            ReadDecelerationValuePort, build("deceleration", selected.deceleration)
         ),
-        notification=select(
-            "notification",
-            _builtin(DiscardNotifications, DiscardNotifications),
+        notification=cast(
+            NotificationPort, build("notification", selected.notification)
         ),
-        output=select(
-            "output",
-            _builtin(ConsoleOutput, ConsoleOutput, "console"),
-        ),
-        evidence=select(
-            "evidence",
-            _builtin(DiscardEvidence, DiscardEvidence, "none"),
-        ),
+        output=cast(OutputPort, build("output", selected.output)),
+        evidence=cast(EvidencePort, build("evidence", selected.evidence)),
     )

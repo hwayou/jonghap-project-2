@@ -13,11 +13,11 @@ class UnavailableSpeed:
         return None
 
 
-def build_speed(
+def build(
     context: AdapterContext,
 ) -> ReadSpeedObservationPort | EstimateSpeedPort:
     if context.model_id is None:
         return UnavailableSpeed()
-    from .flexinet_speed import FlexiNetSpeed
+    from ._flexinet import FlexiNetSpeed
 
     return FlexiNetSpeed(context)

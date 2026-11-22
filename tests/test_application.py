@@ -16,8 +16,8 @@ from simulation_fixtures import (
     synthetic_observations,
 )
 
-from dilemma_zone.adapters.inbound.runtime import DrivingRuntime
-from dilemma_zone.adapters.outbound.deceleration import FixedDecelerationAdapter
+from dilemma_zone.adapters.inbound.runtime.driving import DrivingRuntime
+from dilemma_zone.adapters.outbound.deceleration.fixed import FixedDecelerationAdapter
 from dilemma_zone.application.driving_state import DrivingState
 from dilemma_zone.application.inference_input_buffer import InferenceInputBuffer
 from dilemma_zone.application.policies import (

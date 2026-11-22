@@ -1,18 +1,18 @@
 # ./run이 읽는 실행 설정이다.
 [adapters]
-# camera에는 fixtures/video/sample01.mp4 같은 경로도 쓸 수 있다.
+# camera 어댑터에 영상의 경로를 설정하면 자동으로 영상재생 어댑터를 주입함.
 camera = "fixtures/video/sample01.mp4"
-clock = "dilemma_zone.adapters.outbound.monotonic_clock:MonotonicClock"
-speed = "dilemma_zone.adapters.outbound.speed:build_speed"
-deceleration = "dilemma_zone.adapters.outbound.deceleration:FixedDecelerationAdapter"
+clock = "src/dilemma_zone/adapters/outbound/clock/monotonic.py"
+speed = "src/dilemma_zone/adapters/outbound/speed/configured.py"
+deceleration = "src/dilemma_zone/adapters/outbound/deceleration/fixed.py"
 
-traffic = "dilemma_zone.adapters.outbound.traffic_model:TrafficModelAdapter"
-stopline = "dilemma_zone.adapters.outbound.stopline_model:StopLineModelAdapter"
-algorithm = "dilemma_zone.adapters.outbound.kinematic:KinematicConditions"
+traffic = "src/dilemma_zone/adapters/outbound/model_inference/traffic/onnx.py"
+stopline = "src/dilemma_zone/adapters/outbound/model_inference/stopline/onnx.py"
+algorithm = "src/dilemma_zone/adapters/outbound/dilemma_zone_conditions/kinematic.py"
 
-notification = "dilemma_zone.adapters.outbound.notification:DiscardNotifications"
-output = "dilemma_zone.adapters.outbound.console:ConsoleOutput"
-evidence = "dilemma_zone.adapters.outbound.evidence:JsonlEvidence"
+notification = "src/dilemma_zone/adapters/outbound/notification/discard.py"
+output = "src/dilemma_zone/adapters/outbound/output/console.py"
+evidence = "src/dilemma_zone/adapters/outbound/evidence/jsonl.py"
 
 [adapter_options.evidence]
 path = "output/evidence/observations.jsonl"

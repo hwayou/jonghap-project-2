@@ -8,7 +8,7 @@ from math import isfinite
 from pathlib import Path
 
 from .adapter_factory import build_adapters
-from .adapters.outbound.frame_probe import FrameProbe
+from .adapters.outbound.view.frame_probe import FrameProbe
 from .bootstrap import build_application
 from .settings import read_settings
 

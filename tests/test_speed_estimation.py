@@ -10,7 +10,7 @@ from simulation_fixtures import InjectedModel, ManualClock, MemoryOutput
 
 from dilemma_zone.adapter_factory import build_adapters
 from dilemma_zone.adapter_plugins import AdapterContext, load_adapter_factory
-from dilemma_zone.adapters.outbound.speed import UnavailableSpeed
+from dilemma_zone.adapters.outbound.speed.configured import UnavailableSpeed
 from dilemma_zone.application.driving_state import DrivingState
 from dilemma_zone.application.ports.camera.dto import CameraFrame
 from dilemma_zone.application.ports.common.dto import Observation
@@ -81,7 +81,7 @@ class SpeedEstimationTests(unittest.TestCase):
                 path.write_text(config + models)
                 settings = read_settings(path)
                 with patch(
-                    "dilemma_zone.adapters.outbound.flexinet_speed.FlexiNetSpeed"
+                    "dilemma_zone.adapters.outbound.speed._flexinet.FlexiNetSpeed"
                 ) as model:
                     adapters = build_adapters(settings, resources=self.resources)
                     app = build_application(adapters, settings)

@@ -11,8 +11,8 @@ from dilemma_zone.adapter_plugins import AdapterContext
 from dilemma_zone.application.ports.evidence.dto import EvidenceRecord
 from dilemma_zone.application.ports.model_inference.dto import ModelResult
 
-from .stopline_model import StopLineResult
-from .traffic_model import TrafficResult
+from ..model_inference.stopline.onnx import StopLineResult
+from ..model_inference.traffic.onnx import TrafficResult
 
 
 def _model_record(result: ModelResult) -> dict[str, object]:
@@ -101,6 +101,4 @@ class JsonlEvidence:
             self._stream.write(line + "\n")
 
 
-class DiscardEvidence:
-    def record(self, record: EvidenceRecord) -> None:
-        pass
+build = JsonlEvidence

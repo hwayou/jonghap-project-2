@@ -9,7 +9,7 @@ from dilemma_zone.application.ports.model_inference.dto import (
     PerceptionObservations,
 )
 
-from .onnx_bundle import load_bundle, rgb_image
+from ...common.onnx_bundle import load_bundle, rgb_image
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -45,3 +45,6 @@ class StopLineModelAdapter:
             width=int(mask.shape[1]),
             height=int(mask.shape[0]),
         )
+
+
+build = StopLineModelAdapter

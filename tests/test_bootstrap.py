@@ -18,12 +18,12 @@ from simulation_fixtures import (
 
 from dilemma_zone.adapter_factory import build_adapters
 from dilemma_zone.adapter_plugins import AdapterContext
-from dilemma_zone.adapters.outbound.video_file import ReplayFrameClock
-from dilemma_zone.adapters.outbound.deceleration import (
+from dilemma_zone.adapters.outbound.clock._replay import ReplayFrameClock
+from dilemma_zone.adapters.outbound.deceleration.fixed import (
     REFERENCE_DECELERATION,
     FixedDecelerationAdapter,
 )
-from dilemma_zone.adapters.outbound.console import ConsoleOutput
+from dilemma_zone.adapters.outbound.output.console import ConsoleOutput
 from dilemma_zone.application.ports.common.dto import TimePoint
 from dilemma_zone.application.ports.model_inference.port import ModelInferencePort
 from dilemma_zone.application.ports.output.dto import OutputRequest
@@ -208,7 +208,7 @@ class BootstrapTests(unittest.TestCase):
             sample.touch()
             with (
                 patch(
-                    "dilemma_zone.adapters.outbound.video_file.import_module",
+                    "dilemma_zone.adapters.outbound.camera.video_file.import_module",
                     return_value=cv2,
                 ),
                 redirect_stdout(states),
@@ -247,7 +247,7 @@ class BootstrapTests(unittest.TestCase):
         settings = read_settings(SIMULATION_CONFIG)
         live = build_adapters(settings, resources=self.resources, sync=True)
         self.assertEqual(live.clock.now(), settings.clock)
-        with patch("dilemma_zone.adapter_factory.VideoFileCamera"):
+        with patch("dilemma_zone.adapters.outbound.camera.video_file.VideoFileCamera"):
             replay = build_adapters(
                 replace(
                     settings, adapters=replace(settings.adapters, camera="clip.mp4")
@@ -272,7 +272,7 @@ class BootstrapTests(unittest.TestCase):
                 settings, adapters=replace(settings.adapters, camera=str(video))
             )
             with patch(
-                "dilemma_zone.adapters.outbound.video_file.import_module",
+                "dilemma_zone.adapters.outbound.camera.video_file.import_module",
                 return_value=cv2,
             ):
                 adapters = build_adapters(settings, resources=self.resources, sync=True)

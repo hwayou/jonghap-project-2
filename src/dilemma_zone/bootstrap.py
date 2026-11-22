@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from dilemma_zone.application.state_store import DrivingStateStore
 
 from .adapter_factory import AdapterBindings, build_adapters
-from .adapters.inbound.runtime import DrivingRuntime
+from .adapters.inbound.runtime.driving import DrivingRuntime
 from .application.inference_input_buffer import InferenceInputBuffer
 from .application.ports.speed.port import EstimateSpeedPort, ReadSpeedObservationPort
 from .application.use_cases.collect_hardware import CollectHardwareService

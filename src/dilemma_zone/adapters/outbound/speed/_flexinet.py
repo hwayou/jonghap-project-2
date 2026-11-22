@@ -13,7 +13,7 @@ from dilemma_zone.application.ports.speed.dto import (
     SpeedWindowSpec,
 )
 
-from .onnx_bundle import cpu_session, model_path
+from ..common.onnx_bundle import cpu_session, model_path
 
 
 class FlexiNetSpeed:
