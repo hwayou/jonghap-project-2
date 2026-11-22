@@ -4,6 +4,7 @@ import argparse
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields
+from enum import StrEnum
 from math import isfinite
 from pathlib import Path
 from typing import cast
@@ -42,6 +43,22 @@ class BufferSettings:
     max_imu_samples: int
     max_in_flight: int
     imu_window_ns: int
+
+
+class ViewMode(StrEnum):
+    NONE = "none"
+    WINDOW = "window"
+    DISPLAY = "display"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ViewSettings:
+    mode: ViewMode = ViewMode.NONE
+    display_index: int = 0
+
+    def __post_init__(self) -> None:
+        if type(self.display_index) is not int or self.display_index < 0:
+            raise ValueError("view.display_index must be a nonnegative integer")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -102,6 +119,7 @@ class Settings:
     delivery: DeliveryPolicy
     replay_approach: ReplayApproach | None = None
     signal_target: SignalTargetSettings = field(default_factory=SignalTargetSettings)
+    view: ViewSettings = field(default_factory=ViewSettings)
     imu_enabled: bool = True
     config_dir: Path = field(default_factory=Path.cwd)
     adapter_options: Mapping[str, Mapping[str, object]] = field(default_factory=dict)
@@ -176,6 +194,7 @@ def read_settings(path: Path | None = None) -> Settings:
     config_path = DEFAULT_CONFIG_PATH if path is None else path
     data: Mapping[str, object] = tomllib.loads(config_path.read_text(encoding="utf-8"))
     app = _section(data, "application")
+    view = _section(data, "view") if "view" in data else {}
     clock = _section(data, "clock")
     adapters = _normalize_adapter_roles(_section(data, "adapters"))
     buffer = _section(data, "buffer")
@@ -238,6 +257,12 @@ def read_settings(path: Path | None = None) -> Settings:
     return Settings(
         signal_target=signal_target,
         replay_approach=approach,
+        view=ViewSettings(
+            mode=ViewMode(_string(view, "mode")) if "mode" in view else ViewMode.NONE,
+            display_index=_integer(view, "display_index")
+            if "display_index" in view
+            else 0,
+        ),
         session_id=_string(app, "session_id"),
         imu_enabled=imu_enabled,
         clock=TimePoint(clock_id=_string(clock, "id"), ns=_integer(clock, "ns")),

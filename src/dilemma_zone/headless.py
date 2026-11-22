@@ -1,4 +1,4 @@
-"""설정한 입력과 어댑터로 화면 없이 앱을 검증한다."""
+"""설정한 입력과 어댑터로 앱을 실행하고 선택한 화면에 HUD를 표시한다."""
 
 import argparse
 import sys
@@ -10,7 +10,7 @@ from pathlib import Path
 from .adapter_factory import build_adapters
 from .adapters.outbound.view.frame_probe import FrameProbe
 from .bootstrap import build_application
-from .settings import read_settings
+from .settings import ViewMode, read_settings
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -20,7 +20,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--config", type=Path, help="앱 실행 설정 (기본값: config.toml)"
     )
-    parser.add_argument("--frames", type=int, help="캡처할 최대 프레임 수 (생략하면 입력 종료까지 실행)")
+    parser.add_argument(
+        "--frames",
+        type=int,
+        help="캡처할 최대 프레임 수 (생략하면 입력 종료 또는 사용자 중단까지 실행)",
+    )
     parser.add_argument("--fps", type=float, default=30.0, help="카메라 포트 조회 주기")
     parser.add_argument("--sync", action="store_true", help="추론 후 각 프레임을 출력")
     parser.add_argument("--snapshots", type=Path, help="원본 PPM을 저장할 새 디렉터리")
@@ -35,12 +39,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         with ExitStack() as resources:
             adapters = build_adapters(settings, resources=resources, sync=args.sync)
             app = build_application(adapters, settings)
-            app.runtime.run(
-                FrameProbe(sys.stderr, args.snapshots).render,
-                frame_count=args.frames,
-                fps=args.fps,
-                sync=args.sync,
-            )
+            probe = FrameProbe(sys.stderr, args.snapshots)
+            if settings.view.mode == ViewMode.NONE:
+                app.runtime.run(
+                    probe.render,
+                    frame_count=args.frames,
+                    fps=args.fps,
+                    sync=args.sync,
+                )
+            else:
+                from .adapters.inbound.gui.session import run_visual
+                from .adapters.outbound.view.hud_display import open_display
+
+                with open_display(settings, adapters.clock) as display:
+                    run_visual(
+                        app.runtime,
+                        render=display.render,
+                        poll=display.poll,
+                        probe=probe.render,
+                        frame_count=args.frames,
+                        fps=args.fps,
+                        sync=args.sync,
+                    )
     except KeyboardInterrupt:
         return 130
     except (ImportError, OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
