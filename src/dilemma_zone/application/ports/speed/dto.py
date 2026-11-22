@@ -3,6 +3,19 @@
 from dataclasses import dataclass
 
 from dilemma_zone.application.ports.camera.dto import CameraFrame
+from dilemma_zone.application.ports.common.dto import Observation
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CenterFrameSpeed(Observation[float]):
+    """중심 프레임의 속력과 모델이 요구하는 후속 영상의 길이. 기준 시각은 meta에 보존한다."""
+
+    lookahead_ns: int
+
+    def __post_init__(self) -> None:
+        Observation.__post_init__(self)
+        if type(self.lookahead_ns) is not int or self.lookahead_ns < 0:
+            raise ValueError("speed lookahead must be nonnegative integer nanoseconds")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

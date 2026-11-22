@@ -8,6 +8,7 @@ from dilemma_zone.adapter_plugins import AdapterContext
 from dilemma_zone.application.ports.camera.dto import RgbImage
 from dilemma_zone.application.ports.common.dto import Observation, ObservationMeta
 from dilemma_zone.application.ports.speed.dto import (
+    CenterFrameSpeed,
     SpeedEstimationInput,
     SpeedWindowSpec,
 )
@@ -53,8 +54,9 @@ class FlexiNetSpeed:
         tensor = self._np.stack(samples)[None, :, None]
         (output,) = self._session.run(None, {self._input_name: tensor})
         meta = request.reference_frame.meta
-        return Observation(
+        return CenterFrameSpeed(
             value=float(output.item()),
+            lookahead_ns=self.window.radius * self.window.period_ns,
             meta=replace(
                 meta,
                 provider_id=self._provider,

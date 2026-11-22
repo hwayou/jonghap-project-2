@@ -4,6 +4,18 @@ from dataclasses import dataclass
 from math import isfinite
 
 
+@dataclass(frozen=True, slots=True)
+class SkewCheck:
+    """관측 시각 차이와 그 비교에 실제 적용한 허용치."""
+
+    ns: int
+    limit_ns: int
+
+    @property
+    def exceeded(self) -> bool:
+        return self.ns > self.limit_ns
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DilemmaParameters:
     version: str

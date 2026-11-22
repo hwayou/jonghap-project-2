@@ -1,14 +1,28 @@
 from dataclasses import replace
 from math import isfinite
 
-from dilemma_zone.application.driving_state import DilemmaZoneDecision, DrivingState
-from dilemma_zone.application.observation_validation import ObservationValidator
-from dilemma_zone.application.policies import DilemmaParameters, ValidationPolicy
+from dilemma_zone.application.driving_state import (
+    DecisionDiagnostics,
+    DilemmaZoneDecision,
+    DrivingState,
+    ScopeExit,
+)
+from dilemma_zone.application.observation_validation import (
+    ObservationValidator,
+    check_input_skew,
+    complete_target,
+    matches_signal,
+    yellow_elapsed_ns,
+)
+from dilemma_zone.application.policies import (
+    DilemmaParameters,
+    SkewCheck,
+    ValidationPolicy,
+)
 from dilemma_zone.application.ports.clock.port import ClockPort
 from dilemma_zone.application.ports.common.dto import (
     DrivingContext,
     Issue,
-    Movement,
     SignalColor,
     SignalState,
     SignalTiming,
@@ -174,11 +188,15 @@ class DilemmaZoneDecisionService(DecideDilemmaZonePort):
         context, signal = self._read_driving_context(state, now, issues, times)
         event_id = signal.yellow_event_id if signal is not None else None
         valid_until_ns = now.ns + self.validation.max_age_ns
+        calculation_inputs_checked = False
+        skew: SkewCheck | None = None
 
         def finish(
             judgement: Judgement,
             request: DilemmaZoneInput | None = None,
             result: DilemmaZoneResult | None = None,
+            *,
+            scope_exit: ScopeExit | None = None,
         ) -> DilemmaZoneDecision:
             decision = DilemmaZoneDecision(
                 observation_version=state.observation_version,
@@ -191,6 +209,17 @@ class DilemmaZoneDecisionService(DecideDilemmaZonePort):
                 issues=tuple(issues),
                 request=request,
                 result=result,
+                diagnostics=DecisionDiagnostics(
+                    observations=request.observations
+                    if request is not None
+                    else state.observations,
+                    calculation_inputs_checked=calculation_inputs_checked,
+                    skew_ns=skew.ns if skew is not None else None,
+                    skew_limit_ns=skew.limit_ns if skew is not None else None,
+                    validation=self.validation,
+                    parameters=self.parameters,
+                    scope_exit=scope_exit,
+                ),
             )
             return self._apply_recovery_policy(decision, now)
 
@@ -199,18 +228,26 @@ class DilemmaZoneDecisionService(DecideDilemmaZonePort):
         valid_until_ns = min(t.ns for t in times) + self.validation.max_age_ns
         signal_scope = self._check_signal_scope(signal, issues)
         if signal_scope is not None:
-            return finish(signal_scope)
+            return finish(
+                signal_scope,
+                scope_exit="non_yellow"
+                if signal_scope == Judgement.OUT_OF_SCOPE
+                else None,
+            )
 
-        calculation_input, yellow_ends_at_ns = self._build_calculation_input(
+        calculation_inputs_checked = True
+        calculation_input, yellow_ends_at_ns, skew = self._build_calculation_input(
             state, context, signal, now, issues, times
         )
         if yellow_ends_at_ns is None:
             return finish(Judgement.UNDETERMINED)
         if yellow_ends_at_ns <= now.ns:
-            return finish(Judgement.OUT_OF_SCOPE)
+            return finish(Judgement.OUT_OF_SCOPE, scope_exit="yellow_ended")
         if calculation_input is None:
             # A valid zero-distance observation is already outside this scope.
-            return finish(Judgement.UNDETERMINED if issues else Judgement.OUT_OF_SCOPE)
+            if issues:
+                return finish(Judgement.UNDETERMINED)
+            return finish(Judgement.OUT_OF_SCOPE, scope_exit="at_stop_line")
         valid_until_ns = min(
             min(t.ns for t in times) + self.validation.max_age_ns,
             yellow_ends_at_ns - 1,
@@ -266,11 +303,7 @@ class DilemmaZoneDecisionService(DecideDilemmaZonePort):
         signal = validator.read(
             "signal", observations.signal, state, now, issues, times
         )
-        if (
-            context is None
-            or context.movement == Movement.UNKNOWN
-            or not all((context.approach_id, context.signal_id, context.stop_line_id))
-        ):
+        if not complete_target(context):
             issues.append(
                 Issue(
                     code="unknown_context",
@@ -280,11 +313,7 @@ class DilemmaZoneDecisionService(DecideDilemmaZonePort):
         if (
             context is not None
             and signal is not None
-            and (
-                signal.approach_id != context.approach_id
-                or signal.signal_id != context.signal_id
-                or signal.movement != context.movement
-            )
+            and not matches_signal(context, signal)
         ):
             issues.append(
                 Issue(
@@ -315,7 +344,7 @@ class DilemmaZoneDecisionService(DecideDilemmaZonePort):
         now: TimePoint,
         issues: list[Issue],
         times: list[TimePoint],
-    ) -> tuple[DilemmaZoneInput | None, int | None]:
+    ) -> tuple[DilemmaZoneInput | None, int | None, SkewCheck | None]:
         """계산 관측을 검증하고 알고리즘 입력과 황색 종료 시각(ns)을 구성한다.
 
         검증 실패는 사유를 남긴다. 황색 종료·거리 0은 사유 없이 요청을 생략한다.
@@ -325,9 +354,17 @@ class DilemmaZoneDecisionService(DecideDilemmaZonePort):
         timing = validator.read(
             "timing", observations.timing, state, now, issues, times
         )
-        speed = validator.scalar("speed", observations.speed, state, now, issues, times)
+        speed_times: list[TimePoint] = []
+        speed = validator.scalar(
+            "speed", observations.speed, state, now, issues, speed_times
+        )
         distance = validator.scalar(
-            "distance", observations.motion.distance, state, now, issues, times
+            "distance",
+            observations.motion.distance,
+            state,
+            now,
+            issues,
+            times,
         )
         arrival = validator.scalar(
             "arrival_time",
@@ -351,17 +388,45 @@ class DilemmaZoneDecisionService(DecideDilemmaZonePort):
         self._validate_calculation_targets(
             state, context, timing, distance, arrival, issues
         )
-        start = self._validate_yellow_start(signal, now, issues)
-        self._validate_observation_skew(times, issues)
+        yellow_age = yellow_elapsed_ns(observations.signal, now)
+        if not signal.yellow_event_id or signal.yellow_started_at is None:
+            issues.append(
+                Issue(
+                    code="unconfirmed_yellow_start",
+                    detail="first yellow observation is not a confirmed transition",
+                )
+            )
+        elif yellow_age is None:
+            issues.append(
+                Issue(
+                    code="invalid_yellow_start",
+                    detail="yellow transition time does not match the observation clock",
+                )
+            )
+        skew = check_input_skew(
+            times,
+            observations.speed if speed is not None else None,
+            self.validation.max_skew_ns,
+        )
+        times.extend(
+            speed_times
+        )  # 판정의 만료 시각은 속도의 실제 관측 시각까지 포함한다.
+        if skew is not None and skew.exceeded:
+            issues.append(
+                Issue(
+                    code="time_skew",
+                    detail="observations do not describe the same judgement time",
+                )
+            )
         if (
             issues
             or timing is None
             or speed is None
             or distance is None
-            or start is None
+            or yellow_age is None
             or signal.yellow_event_id is None
         ):
-            return None, None
+            return None, None, skew
         duration_ns = timing.yellow_duration_s * 1_000_000_000
         if not isfinite(duration_ns):
             issues.append(
@@ -370,10 +435,10 @@ class DilemmaZoneDecisionService(DecideDilemmaZonePort):
                     detail="yellow duration cannot be represented",
                 )
             )
-            return None, None
-        yellow_ends_at_ns = start.ns + int(duration_ns)
+            return None, None, skew
+        yellow_ends_at_ns = now.ns + int(duration_ns) - yellow_age
         if yellow_ends_at_ns <= now.ns or distance == 0:
-            return None, yellow_ends_at_ns
+            return None, yellow_ends_at_ns, skew
         try:
             policy = self.deceleration_value_reader.read_deceleration_value(context)
             if not isinstance(policy, DecelerationPolicy):
@@ -387,7 +452,7 @@ class DilemmaZoneDecisionService(DecideDilemmaZonePort):
                     detail=str(exc) or type(exc).__name__,
                 )
             )
-            return None, yellow_ends_at_ns
+            return None, yellow_ends_at_ns, skew
         calculation_input = DilemmaZoneInput(
             session_id=state.session_id,
             observation_version=state.observation_version,
@@ -404,7 +469,7 @@ class DilemmaZoneDecisionService(DecideDilemmaZonePort):
             observations=observations,
             model_results=state.perception.results,
         )
-        return calculation_input, yellow_ends_at_ns
+        return calculation_input, yellow_ends_at_ns, skew
 
     def _validate_calculation_targets(
         self,
@@ -429,50 +494,11 @@ class DilemmaZoneDecisionService(DecideDilemmaZonePort):
                 issues.append(
                     Issue(code="target_mismatch", detail=f"{name}: stop line differs")
                 )
-        if timing is not None and (
-            timing.signal_id != context.signal_id or timing.movement != context.movement
-        ):
+        if timing is not None and not matches_signal(context, timing):
             issues.append(
                 Issue(
                     code="target_mismatch",
                     detail="yellow duration applies to another signal",
-                )
-            )
-
-    def _validate_yellow_start(
-        self, signal: SignalState, now: TimePoint, issues: list[Issue]
-    ) -> TimePoint | None:
-        """황색 사건과 시작 시각을 검사하고 실패 사유를 누적한다."""
-        start = signal.yellow_started_at
-        if not signal.yellow_event_id or start is None:
-            issues.append(
-                Issue(
-                    code="unconfirmed_yellow_start",
-                    detail="first yellow observation is not a confirmed transition",
-                )
-            )
-        elif start.clock_id != now.clock_id or start.ns > now.ns:
-            issues.append(
-                Issue(
-                    code="invalid_yellow_start",
-                    detail="yellow transition time does not match the judgement clock",
-                )
-            )
-        return start
-
-    def _validate_observation_skew(
-        self, times: list[TimePoint], issues: list[Issue]
-    ) -> None:
-        """판정에 사용하는 관측 간 시차가 허용 범위 안인지 검사한다."""
-        if (
-            times
-            and max(t.ns for t in times) - min(t.ns for t in times)
-            > self.validation.max_skew_ns
-        ):
-            issues.append(
-                Issue(
-                    code="time_skew",
-                    detail="observations do not describe the same judgement time",
                 )
             )
 

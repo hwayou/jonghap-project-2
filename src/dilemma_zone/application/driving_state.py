@@ -1,7 +1,13 @@
 """관측·판정·전달 결과를 담는 주행상태."""
 
 from dataclasses import dataclass, field
+from typing import Literal
 
+from dilemma_zone.application.policies import (
+    DilemmaParameters,
+    SkewCheck,
+    ValidationPolicy,
+)
 from dilemma_zone.application.ports.camera.dto import CameraFrame
 from dilemma_zone.application.ports.common.dto import (
     DeliveryReceipt,
@@ -37,6 +43,33 @@ class PerceptionState:
     issues: tuple[Issue, ...] = ()
 
 
+type ScopeExit = Literal["non_yellow", "yellow_ended", "at_stop_line"]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class DecisionDiagnostics:
+    """해당 회차에서 본 관측, 계산 입력 검증 단계 도달 여부와 실제 관측 간 시차."""
+
+    observations: DrivingObservations
+    calculation_inputs_checked: bool
+    skew_ns: int | None
+    validation: ValidationPolicy
+    parameters: DilemmaParameters
+    scope_exit: ScopeExit | None = None
+    skew_limit_ns: int | None = None
+
+    @property
+    def skew(self) -> SkewCheck | None:
+        if self.skew_ns is None:
+            return None
+        limit = (
+            self.validation.max_skew_ns
+            if self.skew_limit_ns is None
+            else self.skew_limit_ns
+        )
+        return SkewCheck(self.skew_ns, limit)
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DilemmaZoneDecision:
     """특정 관측 버전과 황색 신호 사건에 대한 판정, 요구 알림, 판정 근거를 담는다."""
@@ -51,6 +84,7 @@ class DilemmaZoneDecision:
     issues: tuple[Issue, ...]
     request: DilemmaZoneInput | None = None
     result: DilemmaZoneResult | None = None
+    diagnostics: DecisionDiagnostics | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

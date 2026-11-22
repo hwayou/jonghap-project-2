@@ -4,10 +4,95 @@ from math import isfinite
 from typing import TypeVar
 
 from dilemma_zone.application.driving_state import DrivingState
-from dilemma_zone.application.policies import ValidationPolicy
-from dilemma_zone.application.ports.common.dto import Issue, Observation, TimePoint
+from dilemma_zone.application.policies import SkewCheck, ValidationPolicy
+from dilemma_zone.application.ports.common.dto import (
+    DrivingContext,
+    Issue,
+    Movement,
+    Observation,
+    SignalState,
+    SignalTiming,
+    TimePoint,
+)
+from dilemma_zone.application.ports.speed.dto import CenterFrameSpeed
 
 T = TypeVar("T")
+
+
+def complete_target(context: DrivingContext | None) -> bool:
+    return bool(
+        context
+        and context.movement != Movement.UNKNOWN
+        and context.approach_id
+        and context.signal_id
+        and context.stop_line_id
+    )
+
+
+def matches_signal(context: DrivingContext, signal: SignalState | SignalTiming) -> bool:
+    return (
+        signal.signal_id == context.signal_id
+        and signal.movement == context.movement
+        and (
+            not isinstance(signal, SignalState)
+            or signal.approach_id == context.approach_id
+        )
+    )
+
+
+def check_speed_skew(
+    delta_ns: int, speed: Observation[float], max_skew_ns: int
+) -> SkewCheck:
+    """속도가 상대 관측보다 과거일 때만 중심 프레임 모델의 고유 지연을 허용한다."""
+    allowance = (
+        speed.lookahead_ns
+        if delta_ns > 0 and isinstance(speed, CenterFrameSpeed)
+        else 0
+    )
+    return SkewCheck(abs(delta_ns), max_skew_ns + allowance)
+
+
+def check_input_skew(
+    times: list[TimePoint], speed: Observation[float] | None, max_skew_ns: int
+) -> SkewCheck | None:
+    """검증을 통과한 시각들만 비교한다. 속도 외 입력끼리의 시차 위반은 항상 보존한다."""
+    if not times:
+        return None
+    first = min(t.ns for t in times)
+    last = max(t.ns for t in times)
+    ordinary = SkewCheck(last - first, max_skew_ns)
+    if speed is None:
+        return ordinary if len(times) >= 2 else None
+    speed_ns = (speed.meta.aligned_at or speed.meta.source_at).ns
+    if speed_ns < first:
+        speed_skew = check_speed_skew(last - speed_ns, speed, max_skew_ns)
+        if ordinary.exceeded and speed_skew.limit_ns > max_skew_ns:
+            return ordinary
+        return speed_skew
+    return SkewCheck(max(last, speed_ns) - first, max_skew_ns)
+
+
+def yellow_elapsed_ns(
+    signal: Observation[SignalState] | None, now: TimePoint
+) -> int | None:
+    """녹화 전환은 영상 경과시간에 현재 프레임 수신 후 경과시간을 더한다."""
+    if signal is None or signal.value is None or signal.value.yellow_started_at is None:
+        return None
+    start = signal.value.yellow_started_at
+    if start.clock_id == now.clock_id:
+        return now.ns - start.ns if start.ns <= now.ns else None
+    meta = signal.meta
+    aligned = meta.aligned_at
+    if (
+        meta.origin == "replay"
+        and start.clock_id == meta.source_at.clock_id
+        and start.ns <= meta.source_at.ns
+        and aligned is not None
+        and aligned.clock_id == now.clock_id
+        and aligned.ns <= now.ns
+    ):
+        return meta.source_at.ns - start.ns + now.ns - aligned.ns
+    return None
 
 
 class ObservationValidator:

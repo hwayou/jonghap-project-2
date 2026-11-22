@@ -12,7 +12,10 @@ from simulation_fixtures import ManualClock, SyntheticCamera
 from dilemma_zone.adapter_plugins import AdapterContext
 from dilemma_zone.adapters.outbound.flexinet_speed import FlexiNetSpeed
 from dilemma_zone.application.ports.common.dto import TimePoint
-from dilemma_zone.application.ports.speed.dto import SpeedEstimationInput
+from dilemma_zone.application.ports.speed.dto import (
+    CenterFrameSpeed,
+    SpeedEstimationInput,
+)
 
 
 @unittest.skipUnless(find_spec("numpy") and find_spec("PIL"), "requires cpu-inference")
@@ -58,6 +61,8 @@ class FlexiNetCacheTests(unittest.TestCase):
                         frames=tuple(frames[start : start + 13])
                     )
                     speed = adapter.estimate_speed(request)
+                    assert isinstance(speed, CenterFrameSpeed)
+                    self.assertEqual(speed.lookahead_ns, 3_000_000_000)
                     self.assertEqual(prepare.call_count, misses)
                     self.assertEqual(
                         speed.meta.source_at, request.reference_frame.meta.source_at
