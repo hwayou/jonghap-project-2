@@ -1,7 +1,14 @@
 """관측·판정·전달 결과를 담는 주행상태."""
 
 from dataclasses import dataclass, field
+from typing import Literal
 
+from dilemma_zone.application.policies import (
+    DilemmaParameters,
+    SkewCheck,
+    ValidationPolicy,
+)
+from dilemma_zone.application.ports.camera.dto import CameraFrame
 from dilemma_zone.application.ports.common.dto import (
     DeliveryReceipt,
     DrivingContext,
@@ -24,10 +31,7 @@ from dilemma_zone.domain.values import Judgement, NotificationIntent
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class HardwareState:
-    speed: Observation[float] | None = None
     latest_imu: ImuSample | None = None
-    version: int = 0
-    updated_at: TimePoint | None = None
     issues: tuple[Issue, ...] = ()
 
 
@@ -36,9 +40,34 @@ class PerceptionState:
     observations: PerceptionObservations = field(default_factory=PerceptionObservations)
     results: tuple[ModelResult, ...] = ()
     input_sequence: int = 0
-    version: int = 0
-    updated_at: TimePoint | None = None
     issues: tuple[Issue, ...] = ()
+
+
+type ScopeExit = Literal["non_yellow", "yellow_ended", "at_stop_line"]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class DecisionDiagnostics:
+    """해당 회차에서 본 관측, 계산 입력 검증 단계 도달 여부와 실제 관측 간 시차."""
+
+    observations: DrivingObservations
+    calculation_inputs_checked: bool
+    skew_ns: int | None
+    validation: ValidationPolicy
+    parameters: DilemmaParameters
+    scope_exit: ScopeExit | None = None
+    skew_limit_ns: int | None = None
+
+    @property
+    def skew(self) -> SkewCheck | None:
+        if self.skew_ns is None:
+            return None
+        limit = (
+            self.validation.max_skew_ns
+            if self.skew_limit_ns is None
+            else self.skew_limit_ns
+        )
+        return SkewCheck(self.skew_ns, limit)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -55,6 +84,7 @@ class DilemmaZoneDecision:
     issues: tuple[Issue, ...]
     request: DilemmaZoneInput | None = None
     result: DilemmaZoneResult | None = None
+    diagnostics: DecisionDiagnostics | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -65,6 +95,9 @@ class DrivingState:
     """
 
     session_id: str
+    latest_frame: CameraFrame | None = field(default=None, repr=False, compare=False)
+    speed: Observation[float] | None = None
+    frame_sequence: int = 0
     version: int = 0
     observation_version: int = 0
     decision_version: int = 0
@@ -76,10 +109,22 @@ class DrivingState:
     recording_issue: Issue | None = None
 
     @property
+    def frame_results(self) -> tuple[ModelResult, ...]:
+        """현재 영상에 겹쳐 그릴 수 있는 모델 결과를 반환한다."""
+        frame = self.latest_frame
+        if frame is None:
+            return ()
+        return tuple(
+            result
+            for result in self.perception.results
+            if result.frame_id == frame.meta.record_id
+        )
+
+    @property
     def observations(self) -> DrivingObservations:
         p = self.perception.observations
         return DrivingObservations(
-            speed=self.hardware.speed,
+            speed=self.speed,
             direction=p.direction,
             signal=p.signal,
             timing=p.timing,

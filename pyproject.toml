@@ -11,6 +11,8 @@ dependencies = []
 
 [project.optional-dependencies]
 replay = ["opencv-python-headless"]
+cpu-inference = ["numpy", "onnxruntime", "Pillow"]
+hud = ["numpy", "opencv-python-headless", "pygame-ce>=2.5"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -15,7 +15,9 @@ class EvidenceRecord:
     그 판정을 저장하지 못한 경우에는 snapshot.decision과 다를 수 있다.
     """
 
-    operation: Literal["collect", "infer", "decide", "notify", "output"]
+    operation: Literal[
+        "collect", "infer", "estimate_speed", "decide", "notify", "output"
+    ]
     recorded_at: TimePoint
     snapshot: DrivingState
     issues: tuple[Issue, ...] = ()

@@ -1,10 +1,15 @@
 """자차 속도 관측 조회 포트."""
 
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from dilemma_zone.application.ports.common.dto import Observation
+from dilemma_zone.application.ports.speed.dto import (
+    SpeedEstimationInput,
+    SpeedWindowSpec,
+)
 
 
+@runtime_checkable
 class ReadSpeedObservationPort(Protocol):
     """차량의 속력(m/s)과 측정 시각·출처·품질을 반환한다.
 
@@ -17,3 +22,13 @@ class ReadSpeedObservationPort(Protocol):
     """
 
     def read_speed(self) -> Observation[float] | None: ...
+
+
+@runtime_checkable
+class EstimateSpeedPort(Protocol):
+    """촬영 구간을 받아 가운데 프레임 시각의 자차 속력(m/s)을 추정한다."""
+
+    @property
+    def window(self) -> SpeedWindowSpec: ...
+
+    def estimate_speed(self, request: SpeedEstimationInput) -> Observation[float]: ...

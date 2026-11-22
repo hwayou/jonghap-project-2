@@ -284,7 +284,9 @@ def synthetic_observations(
                 yellow_event_id="test-yellow-event",
                 yellow_started_at=TimePoint(
                     clock_id=at.clock_id, ns=at.ns - 1_000_000_000
-                ),
+                )
+                if at.ns >= 1_000_000_000
+                else None,
             ),
             "signal",
             "test-signal",

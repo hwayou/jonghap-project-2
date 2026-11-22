@@ -1,6 +1,9 @@
 """UC-01B: share one selected input, collect model outputs, then release inputs."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 
 from dilemma_zone.application.driving_state import DrivingState
 from dilemma_zone.application.inference_input_buffer import InferenceInputBuffer
@@ -20,6 +23,7 @@ from dilemma_zone.application.ports.model_inference.dto import (
     PerceptionObservations,
 )
 from dilemma_zone.application.ports.model_inference.port import ModelInferencePort
+from dilemma_zone.application.run_stats import RunStats
 from dilemma_zone.application.state_store import DrivingStateStore, record_evidence
 
 
@@ -50,6 +54,7 @@ class InferModelsService(InferModelsPort):
         clock: ClockPort,
         models: Mapping[str, ModelInferencePort],
         evidence: EvidencePort,
+        stats: RunStats | None = None,
     ) -> None:
         if set(models) != set(inference_input_buffer.model_ids):
             raise ValueError("model ports and buffer consumers must match")
@@ -62,45 +67,77 @@ class InferModelsService(InferModelsPort):
         self.clock = clock
         self.models = dict(models)
         self.evidence = evidence
+        self.stats = stats
 
     def infer(self) -> DrivingState:
-        """버퍼 입력으로 모델을 실행하고 주행상태·처리 기록에 반영한다.
+        with self.open_workers() as submit:
+            return submit().result()
 
-        1. 추론 입력 확보
-        2. 모델 실행
-        3. 추론 결과 병합·주행상태 갱신
-        4. 추론 결과 로그 저장
-        """
-        with self.store.inference_lock:
-            model_input = self.inference_input_buffer.acquire()
-            if model_input is None:
-                return self.store.snapshot()
-
-            issues: list[Issue] = []
-            results = self._run_models(model_input, issues)
-            state, inferred_at = self._update_perception_state(
-                model_input, results, issues
+    @contextmanager
+    def open_workers(
+        self, after_inference: Callable[[], None] | None = None
+    ) -> Iterator[Callable[[], Future[DrivingState]]]:
+        """어댑터마다 한 워커를 재사용하고 결과는 입력 순서대로 반영한다."""
+        with self.store.inference_lock, ExitStack() as stack:
+            workers = {
+                model_id: stack.enter_context(
+                    ThreadPoolExecutor(max_workers=1, thread_name_prefix=model_id)
+                )
+                for model_id in self.models
+            }
+            publisher = stack.enter_context(
+                ThreadPoolExecutor(max_workers=1, thread_name_prefix="perception")
             )
-            self._record_inference(state, inferred_at, tuple(issues))
-            return self.store.snapshot()
 
-    def _run_models(
-        self, model_input: ModelInput, issues: list[Issue]
-    ) -> list[ModelResult]:
-        """같은 입력으로 모델을 실행·검증하고 모델별 입력 사용 완료를 통보한다."""
-        results: list[ModelResult] = []
-        for model_id, model in self.models.items():
-            try:
-                result = model.infer(model_input)
-                self._check(result, model_id, model_input)
-                results.append(result)
-                issues.extend(result.issues)
-            except Exception as exc:
-                issues.append(Issue(code="model_failed", detail=f"{model_id}: {exc}"))
-            finally:
-                # Synchronous return/exception is the adapter's use-end boundary.
-                self.inference_input_buffer.complete(model_id, model_input.sequence)
-        return results
+            def submit() -> Future[DrivingState]:
+                request = self.inference_input_buffer.acquire()
+                calls = []
+                if request is not None:
+                    request = replace(request, speed=self.store.snapshot().speed)
+                    for model_id, worker in workers.items():
+                        calls.append(worker.submit(self._run_model, model_id, request))
+
+                return publisher.submit(
+                    self._publish_batch, request, calls, after_inference
+                )
+
+            yield submit
+
+    def _publish_batch(
+        self,
+        request: ModelInput | None,
+        calls: list[Future[ModelResult | Issue]],
+        after_inference: Callable[[], None] | None,
+    ) -> DrivingState:
+        if request is not None:
+            results = []
+            issues = []
+            for call in calls:
+                outcome = call.result()
+                if isinstance(outcome, Issue):
+                    issues.append(outcome)
+                else:
+                    results.append(outcome)
+                    issues.extend(outcome.issues)
+            state, at = self._update_perception_state(request, results, issues)
+            self._record_inference(state, at, tuple(issues))
+        if after_inference is not None:
+            after_inference()
+        return self.store.snapshot()
+
+    def _run_model(self, model_id: str, request: ModelInput) -> ModelResult | Issue:
+        try:
+            result = self.models[model_id].infer(request)
+            self._check(result, model_id, request)
+            if self.stats is not None:
+                self.stats.models[model_id].succeeded += 1
+            return result
+        except Exception as exc:
+            if self.stats is not None:
+                self.stats.models[model_id].failed += 1
+            return Issue(code="model_failed", detail=f"{model_id}: {exc}")
+        finally:
+            self.inference_input_buffer.complete(model_id, request.sequence)
 
     def _update_perception_state(
         self, model_input: ModelInput, results: list[ModelResult], issues: list[Issue]
@@ -112,7 +149,6 @@ class InferModelsService(InferModelsPort):
             observations,
             tuple(results),
             model_input.sequence,
-            inferred_at,
             tuple(issues),
         )
         if not committed:

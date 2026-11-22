@@ -16,8 +16,8 @@ from simulation_fixtures import (
     synthetic_observations,
 )
 
-from dilemma_zone.adapters.inbound.runtime import DrivingRuntime
-from dilemma_zone.adapters.outbound.deceleration import FixedDecelerationAdapter
+from dilemma_zone.adapters.inbound.runtime.driving import DrivingRuntime
+from dilemma_zone.adapters.outbound.deceleration.fixed import FixedDecelerationAdapter
 from dilemma_zone.application.driving_state import DrivingState
 from dilemma_zone.application.inference_input_buffer import InferenceInputBuffer
 from dilemma_zone.application.policies import (
@@ -41,6 +41,7 @@ from dilemma_zone.application.ports.dilemma_zone_conditions.dto import (
 )
 from dilemma_zone.application.ports.imu.dto import ImuSample
 from dilemma_zone.application.ports.model_inference.dto import ModelInput
+from dilemma_zone.application.ports.speed.dto import CenterFrameSpeed
 from dilemma_zone.application.state_store import DrivingStateStore
 from dilemma_zone.application.use_cases.collect_hardware import CollectHardwareService
 from dilemma_zone.application.use_cases.decide_dilemma_zone import (
@@ -349,7 +350,7 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(self.algorithm.calls, [])
         self.assertIsNone(state.decision)
         self.assertEqual(state.decision_version, 0)
-        self.assertEqual(state.hardware.speed, self.sources.current.speed)
+        self.assertEqual(state.speed, self.sources.current.speed)
         self.assertEqual(state.perception.results, ())
         self.assertTrue(all(not model.calls for model in self.models.values()))
         state = self.inferencer.infer()
@@ -377,7 +378,12 @@ class ApplicationTests(unittest.TestCase):
         self.decide()
         decided = self.store.snapshot()
         self.assertIsNotNone(decided.current_decision(self.clock.now()))
+        self.assertEqual(len(decided.frame_results), 2)
         buffered = self.collector.collect()
+        self.assertIsNot(buffered.latest_frame, decided.latest_frame)
+        self.assertEqual(buffered.frame_sequence, decided.frame_sequence + 1)
+        self.assertIs(buffered.perception, decided.perception)
+        self.assertEqual(buffered.frame_results, ())
         self.assertEqual(buffered.observation_version, decided.observation_version)
         self.assertIsNotNone(buffered.current_decision(self.clock.now()))
         inferred = self.inferencer.infer()
@@ -386,6 +392,8 @@ class ApplicationTests(unittest.TestCase):
 
     def test_runtime_delivers_and_outputs_the_collected_decision(self) -> None:
         runtime = DrivingRuntime(
+            store=self.store,
+            max_in_flight=self.buffer.max_in_flight,
             collector=self.collector,
             inferencer=self.inferencer,
             decider=self.decider,
@@ -591,6 +599,16 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(self.decide(), Judgement.UNDETERMINED)
         self.assertIn("time_skew", self.codes())
         self.assertEqual(self.algorithm.calls, [])
+        decision = present(self.store.snapshot().decision)
+        diag = present(decision.diagnostics)
+        self.assertIsNone(decision.request)
+        self.assertTrue(diag.calculation_inputs_checked)
+        self.assertEqual(present(diag.skew).ns, self.validation.max_skew_ns + 1)
+        self.assertIs(diag.observations.speed, self.sources.current.speed)
+        self.sources.current = replace(self.sources.current, speed=speed)
+        self.collector.collect()
+        self.assertIs(self.store.snapshot().speed, speed)
+        self.assertEqual(present(diag.observations.speed).meta.source_at, at)
 
     def test_model_input_time_is_checked_even_when_result_observations_are_fresh(
         self,
@@ -603,6 +621,63 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(self.decide(), Judgement.UNDETERMINED)
         self.assertIn("expired_input", self.codes())
         self.assertEqual(self.algorithm.calls, [])
+
+    def test_center_frame_speed_accepts_only_the_known_lag_and_keeps_its_timestamp(self) -> None:
+        self.clock.advance(6_000_000_000)
+        now = self.clock.now()
+        obs = synthetic_observations(now)
+        at = replace(now, ns=now.ns - 3_500_000_000)
+        meta = replace(present(obs.speed).meta, source_at=at, aligned_at=at)
+        speed = CenterFrameSpeed(value=8.0, meta=meta, lookahead_ns=3_000_000_000)
+        self.sources.current = replace(obs, speed=speed)
+        self.assertEqual(self.decide(), Judgement.STOP_ONLY)
+        decision = present(self.store.snapshot().decision)
+        self.assertIs(present(decision.request).observations.speed, speed)
+        skew = present(present(decision.diagnostics).skew)
+        self.assertEqual((skew.ns, skew.limit_ns), (3_500_000_000, 3_500_000_000))
+        self.assertLessEqual(
+            decision.valid_until.ns, at.ns + self.validation.max_age_ns
+        )
+
+        self.clock.advance(1)
+        self.sources.current = replace(
+            synthetic_observations(self.clock.now()), speed=speed
+        )
+        self.assertEqual(self.decide(), Judgement.UNDETERMINED)
+        self.assertIn("time_skew", self.codes())
+        self.assertEqual(len(self.algorithm.calls), 1)
+
+    def test_center_frame_speed_does_not_extend_other_inputs_skew_or_freshness(
+        self,
+    ) -> None:
+        self.clock.advance(6_000_000_000)
+        now = self.clock.now()
+        obs = synthetic_observations(now)
+        at = replace(now, ns=now.ns - 3_033_333_333)
+        meta = replace(present(obs.speed).meta, source_at=at, aligned_at=at)
+        speed = CenterFrameSpeed(value=8.0, meta=meta, lookahead_ns=3_000_000_000)
+        signal = present(obs.signal)
+        old_signal = replace(now, ns=now.ns - 600_000_000)
+        self.sources.current = replace(
+            obs,
+            speed=speed,
+            signal=replace(
+                signal,
+                meta=replace(signal.meta, source_at=old_signal, aligned_at=old_signal),
+            ),
+        )
+        self.assertEqual(self.decide(), Judgement.UNDETERMINED)
+        skew = present(
+            present(present(self.store.snapshot().decision).diagnostics).skew
+        )
+        self.assertEqual((skew.ns, skew.limit_ns), (600_000_000, 500_000_000))
+        self.clock.advance(2_000_000_000)
+        self.sources.current = replace(
+            synthetic_observations(self.clock.now()), speed=speed
+        )
+        self.assertEqual(self.decide(), Judgement.UNDETERMINED)
+        self.assertIn("expired_input", self.codes())
+        self.assertFalse(self.algorithm.calls)
 
     def test_skew_includes_frame_time_not_just_normalized_model_fields(self) -> None:
         old = replace(
@@ -759,6 +834,10 @@ class ApplicationTests(unittest.TestCase):
             ),
         )
         self.assertEqual(self.decide(), Judgement.OUT_OF_SCOPE)
+        diag = present(present(self.store.snapshot().decision).diagnostics)
+        self.assertFalse(diag.calculation_inputs_checked)
+        self.assertIsNone(diag.skew)
+        self.assertEqual(diag.scope_exit, "non_yellow")
         self.notifier.deliver()
         self.assertEqual(
             self.notifications.requests[-1].intent, NotificationIntent.CLEAR

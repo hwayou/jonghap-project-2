@@ -1,7 +1,7 @@
 import unittest
 from dataclasses import FrozenInstanceError, replace
 
-from dilemma_zone.adapters.outbound.deceleration import FixedDecelerationAdapter
+from dilemma_zone.adapters.outbound.deceleration.fixed import FixedDecelerationAdapter
 from dilemma_zone.application.ports.common.dto import DrivingContext, Movement
 from dilemma_zone.application.ports.deceleration.dto import DecelerationPolicy
 

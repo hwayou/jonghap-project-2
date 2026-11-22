@@ -1,0 +1,18 @@
+# edgeai-gst-apps 형식 참고용. ROI 크롭(x320~1600, y536~1080 -> 0.75배)은 README 3번대로 먼저 해야 한다.
+postprocess:
+  data_layout: NCHW
+preprocess:
+  data_layout: NCHW
+  resize: [416, 960]
+  crop: [416, 960]
+  mean: [123.675, 116.28, 103.53]
+  scale: [0.017125, 0.017507, 0.017429]
+  reverse_channels: false
+  resize_with_pad: false
+session:
+  artifacts_folder: artifacts
+  model_path: model/stopline71621_mnv2_deeplabv3lite_960x416.onnx
+  session_name: onnxrt
+  input_data_layout: NCHW
+  target_device: AM68PA
+task_type: segmentation

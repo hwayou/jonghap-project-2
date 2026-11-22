@@ -20,20 +20,18 @@ from dilemma_zone.application.ports.imu.port import ReadImuSamplesPort
 from dilemma_zone.application.ports.model_inference.port import ModelInferencePort
 from dilemma_zone.application.ports.notification.port import NotificationPort
 from dilemma_zone.application.ports.output.port import OutputPort
-from dilemma_zone.application.ports.speed.port import ReadSpeedObservationPort
+from dilemma_zone.application.ports.speed.port import (
+    EstimateSpeedPort,
+    ReadSpeedObservationPort,
+)
 from dilemma_zone.application.ports.video_output.port import VideoSink
 
 from .adapter_plugins import AdapterContext, load_adapter_factory
-from .adapters.outbound.console import ConsoleOutput
-from .adapters.outbound.deceleration import FixedDecelerationAdapter
-from .adapters.outbound.evidence import DiscardEvidence
-from .adapters.outbound.frame_probe import FrameProbe
-from .adapters.outbound.kinematic import KinematicConditions
-from .adapters.outbound.monotonic_clock import MonotonicClock
-from .adapters.outbound.notification import DiscardNotifications
-from .adapters.outbound.speed import UnavailableSpeed
-from .adapters.outbound.video_file import VideoFileCamera, is_video_path
-from .settings import DEFAULT_VIDEO_OUTPUT_ADAPTER, MODEL_ROLES, Settings
+from .adapters.outbound.camera import video_file
+from .adapters.outbound.clock._replay import ReplayFrameClock
+from .adapters.outbound.video_output import probe
+from .adapters.outbound.view.frame_probe import FrameProbe
+from .settings import MODEL_ROLES, ReplayApproach, Settings
 
 PORT_METHODS = {
     "clock": "now",
@@ -46,7 +44,6 @@ PORT_METHODS = {
     "deceleration": "read_deceleration_value",
     "notification": "notify",
     "output": "output",
-    "video_output": "write_frame",
     "evidence": "record",
 }
 
@@ -61,20 +58,13 @@ class AdapterBindings:
     clock: ClockPort
     camera: ReadCameraFramesPort
     imu: ReadImuSamplesPort | None
-    speed: ReadSpeedObservationPort
+    speed: ReadSpeedObservationPort | EstimateSpeedPort
     models: Mapping[str, ModelInferencePort]
     algorithm: CalculateDilemmaZoneConditionsPort
     deceleration: ReadDecelerationValuePort
     notification: NotificationPort
     output: OutputPort
     evidence: EvidencePort
-
-
-def _builtin[T](
-    implementation: type[T], build: Callable[[], T], *legacy_names: str
-) -> dict[str, Callable[[], T]]:
-    path = f"{implementation.__module__}:{implementation.__name__}"
-    return dict.fromkeys((path, *legacy_names), build)
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,105 +75,104 @@ class _ConfiguredStartClock:
         return self.initial_time
 
 
-def _build_external(
-    role: str,
-    adapter_id: str,
-    settings: Settings,
-    clock: ClockPort,
-    resources: ExitStack | None,
-) -> object:
-    factory = load_adapter_factory(role, adapter_id)
-    if resources is None:
-        raise ValueError(f"external {role} adapter requires a session resource stack")
-    options = dict(settings.adapter_options.get(role, {}))
-    model_path = settings.model_paths.get(role)
-    if model_path is not None:
-        options["model_path"] = str(settings.config_dir / model_path)
-    adapter = factory(
-        AdapterContext(
-            session_id=settings.session_id,
-            clock=clock,
-            config_dir=settings.config_dir,
-            options=options,
-            resources=resources,
-            model_id=role if role in MODEL_ROLES else None,
-        )
-    )
-    method = PORT_METHODS[role]
-    if not callable(getattr(adapter, method, None)):
-        raise TypeError(f"adapter {role}.{adapter_id} must implement {method}()")
-    return adapter
-
-
 def build_adapters(
     settings: Settings,
     *,
     resources: ExitStack | None = None,
+    sync: bool = False,
 ) -> AdapterBindings:
-    """설정에서 지정한 어댑터를 생성한다. 지원하지 않는 이름이면 ValueError를 일으킨다."""
+    """실행 모드에 맞는 어댑터를 조립한다. sync 파일 재생 세션은 영상 시계를 공유한다."""
     selected = settings.adapters
+    camera_path = selected.camera if video_file.is_video_path(selected.camera) else None
+    camera_factory = (
+        video_file.build
+        if camera_path is not None
+        else load_adapter_factory(
+            "camera", selected.camera, config_dir=settings.config_dir
+        )
+    )
+    file_input = camera_factory is video_file.build
+    replay_approach = None
+    if file_input:
+        replay_approach = settings.replay_approach or ReplayApproach(
+            max_skew_ns=settings.validation.max_skew_ns
+        )
     clock: ClockPort = _ConfiguredStartClock(settings.clock)
 
-    def external(role: str, adapter_id: str) -> object:
-        return _build_external(role, adapter_id, settings, clock, resources)
-
-    def select[T](role: str, builtins: Mapping[str, Callable[[], T]]) -> T:
-        name = getattr(selected, role)
-        build = builtins.get(name)
-        return build() if build is not None else cast(T, external(role, name))
-
-    clock = select(
-        "clock",
-        _builtin(MonotonicClock, lambda: MonotonicClock(settings.clock.clock_id), "monotonic"),
-    )
-
-    camera: ReadCameraFramesPort
-    if is_video_path(selected.camera):
+    def build(
+        role: str,
+        adapter_id: str,
+        factory: Callable[[AdapterContext], object] | None = None,
+    ) -> object:
+        if factory is None:
+            factory = load_adapter_factory(
+                role, adapter_id, config_dir=settings.config_dir
+            )
         if resources is None:
-            raise ValueError("video file camera requires a session resource stack")
-        file_camera = VideoFileCamera(
-            selected.camera,
-            clock,
-            config_dir=settings.config_dir,
-            session_id=settings.session_id,
+            raise ValueError(f"{role} adapter requires a session resource stack")
+        options = dict(settings.adapter_options.get(role, {}))
+        if role == "camera" and camera_path is not None:
+            options["path"] = camera_path
+        model_path = settings.model_paths.get(role)
+        video_speed = role == "speed" and model_path is not None
+        if model_path is not None:
+            options["model_path"] = str(settings.config_dir / model_path)
+        elif role == "speed":
+            options.pop("model_path", None)
+        adapter = factory(
+            AdapterContext(
+                session_id=settings.session_id,
+                clock=clock,
+                config_dir=settings.config_dir,
+                options=options,
+                resources=resources,
+                model_id=role if role in MODEL_ROLES or video_speed else None,
+                signal_target=settings.signal_target,
+                replay_approach=replay_approach if role in MODEL_ROLES else None,
+            ),
         )
-        resources.callback(file_camera.close)
-        camera = file_camera
+        method = "estimate_speed" if video_speed else PORT_METHODS[role]
+        if not callable(getattr(adapter, method, None)):
+            raise TypeError(f"adapter {role}.{adapter_id} must implement {method}()")
+        return adapter
+
+    if file_input and sync:
+        clock = ReplayFrameClock(settings.session_id)
     else:
-        camera = cast(ReadCameraFramesPort, external("camera", selected.camera))
+        clock = cast(ClockPort, build("clock", selected.clock))
+    camera = cast(
+        ReadCameraFramesPort, build("camera", selected.camera, camera_factory)
+    )
 
     imu = None
     if settings.imu_enabled:
         if selected.imu is None:
             raise ValueError("IMU is enabled but no IMU adapter was selected")
-        imu = cast(ReadImuSamplesPort, external("imu", selected.imu))
+        imu = cast(ReadImuSamplesPort, build("imu", selected.imu))
+
     return AdapterBindings(
         clock=clock,
         camera=camera,
         imu=imu,
-        speed=select("speed", _builtin(UnavailableSpeed, UnavailableSpeed)),
+        speed=cast(
+            ReadSpeedObservationPort | EstimateSpeedPort,
+            build("speed", selected.speed),
+        ),
         models={
-            role: cast(ModelInferencePort, external(role, getattr(selected, role)))
+            role: cast(ModelInferencePort, build(role, getattr(selected, role)))
             for role in MODEL_ROLES
         },
-        algorithm=select(
-            "algorithm", _builtin(KinematicConditions, KinematicConditions)
+        algorithm=cast(
+            CalculateDilemmaZoneConditionsPort, build("algorithm", selected.algorithm)
         ),
-        deceleration=select(
-            "deceleration", _builtin(FixedDecelerationAdapter, FixedDecelerationAdapter, "fixed")
+        deceleration=cast(
+            ReadDecelerationValuePort, build("deceleration", selected.deceleration)
         ),
-        notification=select(
-            "notification",
-            _builtin(DiscardNotifications, DiscardNotifications),
+        notification=cast(
+            NotificationPort, build("notification", selected.notification)
         ),
-        output=select(
-            "output",
-            _builtin(ConsoleOutput, ConsoleOutput, "console"),
-        ),
-        evidence=select(
-            "evidence",
-            _builtin(DiscardEvidence, DiscardEvidence, "none"),
-        ),
+        output=cast(OutputPort, build("output", selected.output)),
+        evidence=cast(EvidencePort, build("evidence", selected.evidence)),
     )
 
 
@@ -194,13 +183,26 @@ def build_video_output(
     *,
     log: TextIO,
     snapshots: Path | None = None,
-) -> VideoSink:
-    """런타임의 원본 영상 출력 어댑터를 구성한다."""
-    if settings.video_output == DEFAULT_VIDEO_OUTPUT_ADAPTER:
+) -> FrameProbe:
+    """공유 상태의 프레임을 설정한 출력 장치에 전달하고 출력 횟수를 센다."""
+    factory = load_adapter_factory(
+        "video_output", settings.video_output, config_dir=settings.config_dir
+    )
+    if factory is probe.build:
         return FrameProbe(log, snapshots)
     if snapshots is not None:
         raise ValueError("--snapshots requires the FrameProbe video output adapter")
-    return cast(
-        VideoSink,
-        _build_external("video_output", settings.video_output, settings, clock, resources),
+    sink = factory(
+        AdapterContext(
+            session_id=settings.session_id,
+            clock=clock,
+            config_dir=settings.config_dir,
+            options=settings.adapter_options.get("video_output", {}),
+            resources=resources,
+        )
     )
+    if not callable(getattr(sink, "write_frame", None)):
+        raise TypeError(
+            f"adapter video_output.{settings.video_output} must implement write_frame()"
+        )
+    return FrameProbe(log, sink=cast(VideoSink, sink))

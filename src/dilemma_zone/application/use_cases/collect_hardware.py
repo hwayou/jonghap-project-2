@@ -1,8 +1,9 @@
 """UC-01A: acquisition never waits for a model or changes perception state."""
 
+from collections.abc import Callable, Iterator
 from threading import RLock
 
-from dilemma_zone.application.driving_state import DrivingState
+from dilemma_zone.application.driving_state import DrivingState, HardwareState
 from dilemma_zone.application.inference_input_buffer import (
     InferenceInputBuffer,
     SensorInputs,
@@ -50,8 +51,9 @@ class CollectHardwareService(CollectHardwarePort):
         app_clock: ClockPort,
         camera_reader: ReadCameraFramesPort,
         imu_reader: ReadImuSamplesPort | None,
-        vehicle_speed_reader: ReadSpeedObservationPort,
+        vehicle_speed_reader: ReadSpeedObservationPort | None,
         evidence_recorder: EvidencePort,
+        on_camera_frame: Callable[[CameraFrame], None] | None = None,
     ) -> None:
         if state_store.snapshot().session_id != inference_input_buffer.session_id:
             raise ValueError("state and input buffer must use the same session")
@@ -62,9 +64,10 @@ class CollectHardwareService(CollectHardwarePort):
         self.imu_reader = imu_reader
         self.vehicle_speed_reader = vehicle_speed_reader
         self.evidence_recorder = evidence_recorder
+        self.on_camera_frame = on_camera_frame
         self._collection_lock = RLock()
 
-    def collect(self) -> DrivingState:
+    def collect(self, frames: tuple[CameraFrame, ...] | None = None) -> DrivingState:
         """데이터를 수집하고 버퍼·주행상태·처리 기록에 반영한다.
 
         1. RGB·depth 프레임 수집
@@ -75,12 +78,21 @@ class CollectHardwareService(CollectHardwarePort):
         6. 수집 결과 로그 저장
         """
         with self._collection_lock:
-            previous_speed = self.state_store.snapshot().hardware.speed
             issues: list[Issue] = []
 
-            frames = self._read_camera_frames(issues)
+            if frames is None:
+                captured = []
+                try:
+                    for snapshot in self.capture():
+                        assert snapshot.latest_frame is not None
+                        captured.append(snapshot.latest_frame)
+                except Exception as exc:
+                    issues.append(
+                        Issue(code="collection_failed", detail=f"camera: {exc}")
+                    )
+                frames = tuple(captured)
             imu_samples = self._read_imu_samples(issues)
-            speed = self._read_speed(previous_speed, issues)
+            speed = self._read_speed(issues)
             collected_at = self.app_clock.now()
 
             issues.extend(
@@ -88,23 +100,32 @@ class CollectHardwareService(CollectHardwarePort):
             )
 
             collection_issues = tuple(issues)
-            state = self._update_hardware_state(speed, collected_at, collection_issues)
+            hardware = HardwareState(
+                latest_imu=self.inference_input_buffer.latest_imu(),
+                issues=collection_issues,
+            )
+            if self.vehicle_speed_reader is None:
+                state = self.state_store.publish_hardware(hardware)
+            else:
+                state = self.state_store.publish_speed(speed, hardware=hardware)
 
             self._record_collection(state, collected_at, collection_issues)
 
             return self.state_store.snapshot()
 
-    def _read_camera_frames(self, issues: list[Issue]) -> tuple[CameraFrame, ...]:
-        try:
-            frames = self.camera_reader.read_frames()
-            if not isinstance(frames, tuple) or any(
-                not isinstance(frame, CameraFrame) for frame in frames
-            ):
-                raise ValueError("camera provider returned invalid frames")
-            return frames
-        except Exception as exc:
-            issues.append(Issue(code="collection_failed", detail=f"camera: {exc}"))
-            return ()
+    def capture(self, limit: int | None = None) -> Iterator[DrivingState]:
+        """카메라를 한 번 읽는다. 반환된 프레임을 순회할 때마다 새 스냅샷을 게시한다."""
+        frames = self.camera_reader.read_frames()
+        if not isinstance(frames, tuple) or any(
+            not isinstance(f, CameraFrame) for f in frames
+        ):
+            raise ValueError("camera provider returned invalid frames")
+        return (self._publish_frame(frame) for frame in frames[:limit])
+
+    def _publish_frame(self, frame: CameraFrame) -> DrivingState:
+        if self.on_camera_frame is not None:
+            self.on_camera_frame(frame)
+        return self.state_store.publish_frame(frame)
 
     def _read_imu_samples(self, issues: list[Issue]) -> tuple[ImuSample, ...]:
         if self.imu_reader is None:
@@ -120,9 +141,10 @@ class CollectHardwareService(CollectHardwarePort):
             issues.append(Issue(code="collection_failed", detail=f"imu: {exc}"))
             return ()
 
-    def _read_speed(
-        self, previous: Observation[float] | None, issues: list[Issue]
-    ) -> Observation[float] | None:
+    def _read_speed(self, issues: list[Issue]) -> Observation[float] | None:
+        if self.vehicle_speed_reader is None:
+            return None
+        previous = self.state_store.snapshot().speed
         try:
             current = self.vehicle_speed_reader.read_speed()
             if current is None:
@@ -152,17 +174,6 @@ class CollectHardwareService(CollectHardwarePort):
         """RGB·depth 묶음과 IMU를 보관하고 버퍼의 거절 사유를 반환한다."""
         return self.inference_input_buffer.append(
             SensorInputs(frames=frames, imu_samples=imu_samples), collected_at
-        )
-
-    def _update_hardware_state(
-        self,
-        speed: Observation[float] | None,
-        collected_at: TimePoint,
-        issues: tuple[Issue, ...],
-    ) -> DrivingState:
-        """수집한 속도와 버퍼에 수용된 최신 IMU, 전체 실패 사유를 상태에 반영한다."""
-        return self.state_store.publish_hardware(
-            speed, self.inference_input_buffer.latest_imu(), collected_at, issues
         )
 
     def _record_collection(

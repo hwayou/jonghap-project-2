@@ -18,18 +18,20 @@ from simulation_fixtures import (
 
 from dilemma_zone.adapter_factory import build_adapters
 from dilemma_zone.adapter_plugins import AdapterContext
-from dilemma_zone.adapters.outbound.console import ConsoleOutput
-from dilemma_zone.adapters.outbound.deceleration import (
+from dilemma_zone.adapters.outbound.clock._replay import ReplayFrameClock
+from dilemma_zone.adapters.outbound.deceleration.fixed import (
     REFERENCE_DECELERATION,
     FixedDecelerationAdapter,
 )
+from dilemma_zone.adapters.outbound.output.console import ConsoleOutput
+from dilemma_zone.application.ports.common.dto import TimePoint
+from dilemma_zone.application.ports.model_inference.dto import ModelInput, ModelResult
 from dilemma_zone.application.ports.model_inference.port import ModelInferencePort
 from dilemma_zone.application.ports.output.dto import OutputRequest
 from dilemma_zone.application.ports.speed.port import ReadSpeedObservationPort
 from dilemma_zone.bootstrap import build_application, run_application
 from dilemma_zone.headless import main as headless_main
 from dilemma_zone.settings import AdapterSettings, load_settings, read_settings
-
 
 SIMULATION_CONFIG = Path(__file__).resolve().parent / "fixtures/simulation.toml"
 
@@ -45,6 +47,51 @@ class BootstrapTests(unittest.TestCase):
             config.write_text(SIMULATION_CONFIG.read_text())
             with patch("dilemma_zone.settings.DEFAULT_CONFIG_PATH", config):
                 self.assertEqual(load_settings([]), read_settings(config))
+
+    def test_cli_stats_count_model_failures_even_if_last_state_is_repeated(
+        self,
+    ) -> None:
+        original = InjectedModel.infer
+
+        def infer(model: InjectedModel, request: ModelInput) -> ModelResult:
+            if model.model_id == "traffic" and request.sequence == 2:
+                raise OSError("camera inference failed")
+            return original(model, request)
+
+        states, frames = io.StringIO(), io.StringIO()
+        with (
+            patch.object(InjectedModel, "infer", infer),
+            redirect_stdout(states),
+            redirect_stderr(frames),
+        ):
+            self.assertEqual(
+                headless_main(
+                    [
+                        "--config",
+                        str(SIMULATION_CONFIG),
+                        "--sync",
+                        "--frames",
+                        "3",
+                        "--fps",
+                        "1000",
+                        "--stats",
+                    ]
+                ),
+                0,
+            )
+        summary = json.loads(states.getvalue().splitlines()[-1])
+        self.assertEqual(summary["event"], "run_stats")
+        self.assertIsNone(summary["source_file_frames"])
+        self.assertEqual(summary["captured_frames"], 3)
+        self.assertEqual(summary["probe_skipped_frames"], 0)
+        self.assertEqual(
+            summary["models"]["traffic"], {"succeeded": 2, "failed": 1, "skipped": 0}
+        )
+        self.assertEqual(
+            summary["models"]["stopline"], {"succeeded": 3, "failed": 0, "skipped": 0}
+        )
+        self.assertIsNone(summary["speed_windows"])
+        self.assertGreaterEqual(summary["process_cpu_percent"], 0)
 
     def test_evidence_saves_speed_observations_and_identifies_runs(self) -> None:
         custom = SIMULATION_CONFIG.read_text().replace(
@@ -66,7 +113,7 @@ class BootstrapTests(unittest.TestCase):
         collected = [row for row in rows if row["operation"] == "collect"]
         inferred = [row for row in rows if row["operation"] == "infer"]
         self.assertEqual(
-            [row["hardware"]["speed"]["value"] for row in collected], [10.0, 10.0]
+            [row["speed"]["value"] for row in collected], [10.0, 10.0]
         )
         self.assertEqual(
             [row["run_id"] for row in collected], [row["run_id"] for row in inferred]
@@ -86,7 +133,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(record["judgement"], "stop_only")
         self.assertTrue(record["delivered"])
         self.assertEqual(len(app.store.snapshot().perception.results), 2)
-        speed = app.store.snapshot().hardware.speed
+        speed = app.store.snapshot().speed
         assert speed is not None
         self.assertEqual(speed.value, 10.0)
         decision = app.store.snapshot().decision
@@ -190,7 +237,8 @@ class BootstrapTests(unittest.TestCase):
         capture = Mock()
         capture.isOpened.return_value = True
         capture.get.return_value = 30.0
-        capture.read.side_effect = [(True, object()), (True, object()), (False, None)]
+        frame_count = 65
+        capture.read.side_effect = [(True, object())] * frame_count + [(False, None)]
         cv2 = Mock()
         cv2.VideoCapture.return_value = capture
         cv2.cvtColor.return_value.shape = (2, 3, 3)
@@ -206,28 +254,85 @@ class BootstrapTests(unittest.TestCase):
             sample.touch()
             with (
                 patch(
-                    "dilemma_zone.adapters.outbound.video_file.import_module",
+                    "dilemma_zone.adapters.outbound.camera.video_file.import_module",
                     return_value=cv2,
                 ),
                 redirect_stdout(states),
                 redirect_stderr(frames),
             ):
                 self.assertEqual(
-                    headless_main(["--config", str(config), "--sync", "--frames", "4"]),
+                    headless_main(["--config", str(config), "--sync", "--fps", "1000"]),
                     0,
                 )
             cv2.VideoCapture.assert_called_once_with(str(sample))
 
         frame_records = [json.loads(line) for line in frames.getvalue().splitlines()]
         state_records = [json.loads(line) for line in states.getvalue().splitlines()]
-        self.assertEqual([row["origin"] for row in frame_records], ["replay", "replay"])
+        frame_ids = [f"frame-{i + 1}" for i in range(frame_count)]
+        timestamps = [round(i * 1_000_000_000 / 30) for i in range(frame_count)]
+        self.assertEqual([row["origin"] for row in frame_records], ["replay"] * frame_count)
         self.assertEqual(
-            [row["frame_id"] for row in frame_records], ["frame-1", "frame-2"]
+            [row["clock_id"] for row in frame_records], ["video:test-session"] * frame_count
         )
         self.assertEqual(
-            [row["models"][0]["frame_id"] for row in state_records], ["frame-1", "frame-2"]
+            [row["captured_at_ns"] for row in frame_records], timestamps
+        )
+        self.assertEqual(
+            [row["models"][0]["input_at_ns"] for row in state_records], timestamps
+        )
+        self.assertEqual(
+            [row["frame_id"] for row in frame_records], frame_ids
+        )
+        self.assertEqual(
+            [row["models"][0]["frame_id"] for row in state_records],
+            frame_ids,
         )
         capture.release.assert_called_once_with()
+
+    def test_live_sync_and_async_file_keep_configured_clock(self) -> None:
+        settings = read_settings(SIMULATION_CONFIG)
+        live = build_adapters(settings, resources=self.resources, sync=True)
+        self.assertEqual(live.clock.now(), settings.clock)
+        with patch("dilemma_zone.adapters.outbound.camera.video_file.VideoFileCamera"):
+            replay = build_adapters(
+                replace(
+                    settings, adapters=replace(settings.adapters, camera="clip.mp4")
+                ),
+                resources=self.resources,
+            )
+        self.assertEqual(replay.clock.now(), settings.clock)
+        self.assertNotIsInstance(replay.clock, ReplayFrameClock)
+
+    def test_sync_file_time_advances_only_on_decoded_frames(self) -> None:
+        settings = read_settings(SIMULATION_CONFIG)
+        with TemporaryDirectory() as directory:
+            video = Path(directory) / "clip.mp4"
+            video.touch()
+            cv2 = Mock()
+            cap = cv2.VideoCapture.return_value
+            cap.get.return_value = 30.0
+            cap.read.side_effect = [(True, object())] * 31 + [(False, None)]
+            cv2.cvtColor.return_value.shape = (1, 1, 3)
+            cv2.cvtColor.return_value.tobytes.return_value = bytes(3)
+            settings = replace(
+                settings, adapters=replace(settings.adapters, camera=str(video))
+            )
+            with patch(
+                "dilemma_zone.adapters.outbound.camera.video_file.import_module",
+                return_value=cv2,
+            ):
+                adapters = build_adapters(settings, resources=self.resources, sync=True)
+            for i in range(31):
+                (frame,) = adapters.camera.read_frames()
+                self.assertEqual(frame.meta.source_at, frame.meta.aligned_at)
+                self.assertEqual(frame.meta.received_at, adapters.clock.now())
+                self.assertEqual(adapters.clock.now().ns, round(i * 1e9 / 30))
+            with self.assertRaises(EOFError):
+                adapters.camera.read_frames()
+            self.assertEqual(
+                adapters.clock.now(),
+                TimePoint(clock_id="video:test-session", ns=1_000_000_000),
+            )
 
     def test_adapter_plugins_receive_local_options_and_registered_model_id(self) -> None:
         original = SIMULATION_CONFIG.read_text()
@@ -297,7 +402,7 @@ class BootstrapTests(unittest.TestCase):
 [models]
 traffic = "models/traffic/model.onnx"
 stopline = "models/stopline/model.onnx"
-speed = "models/speed/model.onnx"
+speed = ""
 
 [adapter_options.speed]
 sample_hz = 2
@@ -306,6 +411,7 @@ sample_hz = 2
 
         def build_speed(context: AdapterContext) -> ReadSpeedObservationPort:
             contexts["speed"] = context
+            assert isinstance(baseline.speed, ReadSpeedObservationPort)
             return baseline.speed
 
         def build_model(context: AdapterContext) -> ModelInferencePort:
@@ -335,12 +441,12 @@ sample_hz = 2
                 self.assertIs(adapters.speed, baseline.speed)
                 self.assertIs(adapters.output, baseline.output)
 
-            for role in ("speed", "traffic", "stopline"):
+            for role in ("traffic", "stopline"):
                 self.assertEqual(
                     contexts[role].options["model_path"],
                     str(config.parent / "models" / role / "model.onnx"),
                 )
-        self.assertEqual(contexts["speed"].options["sample_hz"], 2)
+        self.assertEqual(contexts["speed"].options, {"sample_hz": 2})
         self.assertIsNone(contexts["speed"].model_id)
 
     def test_missing_configuration_file_reports_a_cli_error(self) -> None:

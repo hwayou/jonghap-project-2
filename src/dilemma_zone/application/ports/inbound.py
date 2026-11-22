@@ -1,8 +1,12 @@
 """런타임이 수집·추론·판정·알림·출력을 요청하는 포트."""
 
+from collections.abc import Callable, Iterator
+from concurrent.futures import Future
+from contextlib import AbstractContextManager
 from typing import Protocol
 
 from dilemma_zone.application.driving_state import DrivingState
+from dilemma_zone.application.ports.camera.dto import CameraFrame
 from dilemma_zone.application.ports.common.dto import DeliveryReceipt
 
 
@@ -12,7 +16,13 @@ class CollectHardwarePort(Protocol):
     모델 실행과 독립적으로 호출할 수 있다. 수집 후의 주행상태를 반환한다.
     """
 
-    def collect(self) -> DrivingState: ...
+    def capture(self, limit: int | None = None) -> Iterator[DrivingState]:
+        """카메라 입력을 한 번 읽고, 순회하면서 프레임 참조를 담은 스냅샷을 게시한다."""
+        ...
+
+    def collect(self, frames: tuple[CameraFrame, ...] | None = None) -> DrivingState:
+        """frames가 주어지면 공유 상태에서 선택한 프레임을 사용한다."""
+        ...
 
 
 class InferModelsPort(Protocol):
@@ -22,6 +32,22 @@ class InferModelsPort(Protocol):
     """
 
     def infer(self) -> DrivingState: ...
+
+    def open_workers(
+        self, after_inference: Callable[[], None] | None = None
+    ) -> AbstractContextManager[Callable[[], Future[DrivingState]]]:
+        """모델마다 전용 워커를 열고, 공유 입력 하나를 제출하는 함수를 제공한다."""
+        ...
+
+
+class EstimateVideoSpeedPort(Protocol):
+    """캡처와 독립적으로 준비된 영상 구간의 속도를 갱신한다."""
+
+    def offer(self, frame: CameraFrame) -> None: ...
+
+    def estimate_latest(self) -> bool:
+        """새 구간의 추정 결과를 상태에 반영했으면 True를 반환한다."""
+        ...
 
 
 class DecideDilemmaZonePort(Protocol):

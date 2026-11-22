@@ -1,0 +1,56 @@
+"""정지선 분할 ONNX의 전·후처리를 모델 포트에 연결한다."""
+
+
+from dilemma_zone.adapter_plugins import AdapterContext
+from dilemma_zone.application.ports.model_inference.dto import (
+    ModelInput,
+    PerceptionObservations,
+    StopLineResult,
+)
+
+from ...common.onnx_bundle import OnnxBackend, load_bundle, rgb_image
+from ._replay import road_observations
+
+__all__ = ["StopLineResult", "StopLineModelAdapter", "build"]
+
+
+class StopLineModelAdapter:
+    def __init__(
+        self, context: AdapterContext, *, backend: OnnxBackend = "cpu"
+    ) -> None:
+        if context.model_id is None:
+            raise ValueError("정지선 어댑터에 모델 역할이 필요합니다")
+        self._model_id = context.model_id
+        self._session, self._helper, self._version = load_bundle(
+            context, "stopline71621_onnx_utils", backend=backend
+        )
+        self._input_name = self._session.get_inputs()[0].name
+        self._approach = context.replay_approach
+
+    def infer(self, model_input: ModelInput) -> StopLineResult:
+        tensor, _ = self._helper.preprocess(rgb_image(model_input))
+        logits = self._session.run(None, {self._input_name: tensor})[0]
+        mask = self._helper.postprocess(logits)
+        meta = model_input.frame.meta
+        pixels = mask.tobytes()
+        height, width = map(int, mask.shape)
+        # TODO: 실물 입력에서는 선택한 차로의 정지선 마스크와 정렬된 frame.depth로
+        # 정지선까지의 거리(m)를 구한다. 무효 깊이(0)와 보정값, 차량 앞단 기준을 반영한다.
+        return StopLineResult(
+            model_id=self._model_id,
+            model_version=self._version,
+            input_sequence=model_input.sequence,
+            frame_id=meta.record_id,
+            input_at=meta.aligned_at or meta.source_at,
+            observations=road_observations(
+                model_input, pixels, width, height, self._approach
+            )
+            if self._approach is not None and meta.origin == "replay"
+            else PerceptionObservations(),
+            mask=pixels,
+            width=width,
+            height=height,
+        )
+
+
+build = StopLineModelAdapter

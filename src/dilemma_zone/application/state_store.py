@@ -1,17 +1,16 @@
 """주행상태와 처리 결과를 버전별로 갱신하는 저장소."""
 
 from dataclasses import replace
-from threading import RLock
+from threading import Condition, Event, RLock
 
+from dilemma_zone.application.ports.camera.dto import CameraFrame
 from dilemma_zone.application.ports.common.dto import (
     DeliveryReceipt,
     Issue,
     Observation,
-    TimePoint,
 )
 from dilemma_zone.application.ports.evidence.dto import EvidenceRecord
 from dilemma_zone.application.ports.evidence.port import EvidencePort
-from dilemma_zone.application.ports.imu.dto import ImuSample
 from dilemma_zone.application.ports.model_inference.dto import (
     ModelResult,
     PerceptionObservations,
@@ -37,6 +36,7 @@ class DrivingStateStore:
             raise ValueError("a session ID is required")
         self._state = DrivingState(session_id=session_id)
         self._lock = RLock()
+        self._frame_changed = Condition(self._lock)
         self.inference_lock = RLock()
         self.decision_lock = RLock()
         self.notification_lock = RLock()
@@ -46,13 +46,40 @@ class DrivingStateStore:
         with self._lock:
             return self._state
 
+    def publish_frame(self, frame: CameraFrame) -> DrivingState:
+        """원본 객체를 참조하는 새 스냅샷을 게시한다. 판정용 관측 버전은 유지한다."""
+        with self._frame_changed:
+            state = self._state
+            if frame.meta.session_id != state.session_id:
+                raise ValueError("camera frame belongs to another session")
+            self._state = replace(
+                state,
+                latest_frame=frame,
+                frame_sequence=state.frame_sequence + 1,
+                version=state.version + 1,
+            )
+            self._frame_changed.notify_all()
+            return self._state
+
+    def wait_for_frame(self, after: int, finished: Event) -> DrivingState | None:
+        with self._frame_changed:
+            self._frame_changed.wait_for(
+                lambda: self._state.frame_sequence > after or finished.is_set()
+            )
+            return self._state if self._state.frame_sequence > after else None
+
+    def finish_capture(self, finished: Event) -> None:
+        """이번 실행의 대기를 종료한다. 아직 읽지 않은 마지막 프레임은 조회할 수 있다."""
+        with self._frame_changed:
+            finished.set()
+            self._frame_changed.notify_all()
+
     def _publish(self, state: DrivingState) -> DrivingState:
-        """상태 버전을 높이고, 판정용 관측·추론 입력 순번·추론 사유가 바뀌면 관측 버전도 높인다."""
+        """속도 관측이 바뀌거나 새 검출 입력의 처리 결과가 게시되면 판정 입력 버전을 높인다."""
         previous = self._state
         changed = (
-            state.observations != previous.observations
+            state.speed != previous.speed
             or state.perception.input_sequence != previous.perception.input_sequence
-            or state.perception.issues != previous.perception.issues
         )
         self._state = replace(
             state,
@@ -61,30 +88,21 @@ class DrivingStateStore:
         )
         return self._state
 
-    def publish_hardware(
-        self,
-        speed: Observation[float] | None,
-        latest_imu: ImuSample | None,
-        at: TimePoint,
-        issues: tuple[Issue, ...],
-    ) -> DrivingState:
+    def publish_hardware(self, hardware: HardwareState) -> DrivingState:
         with self._lock:
-            s = self._state
-            changed = (speed, latest_imu, issues) != (
-                s.hardware.speed,
-                s.hardware.latest_imu,
-                s.hardware.issues,
-            )
+            return self._publish(replace(self._state, hardware=hardware))
+
+    def publish_speed(
+        self, speed: Observation[float] | None, *, hardware: HardwareState | None = None
+    ) -> DrivingState:
+        """선택된 속도 공급원의 관측을 저장한다. 센서 수집 회차는 IMU·오류도 함께 게시한다."""
+        with self._lock:
+            state = self._state
             return self._publish(
                 replace(
-                    s,
-                    hardware=HardwareState(
-                        speed=speed,
-                        latest_imu=latest_imu,
-                        version=s.hardware.version + int(changed),
-                        updated_at=at,
-                        issues=issues,
-                    ),
+                    state,
+                    speed=speed,
+                    hardware=state.hardware if hardware is None else hardware,
                 )
             )
 
@@ -93,7 +111,6 @@ class DrivingStateStore:
         observations: PerceptionObservations,
         results: tuple[ModelResult, ...],
         input_sequence: int,
-        at: TimePoint,
         issues: tuple[Issue, ...],
     ) -> bool:
         """더 큰 입력 순번의 추론 결과만 저장한다. 저장하면 True, 같은 순번이나 이전 순번이면 False를 반환한다."""
@@ -108,8 +125,6 @@ class DrivingStateStore:
                         observations=observations,
                         results=results,
                         input_sequence=input_sequence,
-                        version=s.perception.version + 1,
-                        updated_at=at,
                         issues=issues,
                     ),
                 )
