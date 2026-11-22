@@ -10,6 +10,7 @@ from dilemma_zone.application.ports.model_inference.dto import (
 )
 
 from ...common.onnx_bundle import load_bundle, rgb_image
+from ._replay import road_observations
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -28,22 +29,31 @@ class StopLineModelAdapter:
             context, "stopline71621_onnx_utils"
         )
         self._input_name = self._session.get_inputs()[0].name
+        self._approach = context.replay_approach
 
     def infer(self, model_input: ModelInput) -> StopLineResult:
         tensor, _ = self._helper.preprocess(rgb_image(model_input))
         logits = self._session.run(None, {self._input_name: tensor})[0]
         mask = self._helper.postprocess(logits)
         meta = model_input.frame.meta
+        pixels = mask.tobytes()
+        height, width = map(int, mask.shape)
+        # TODO: 실물 입력에서는 선택한 차로의 정지선 마스크와 정렬된 frame.depth로
+        # 정지선까지의 거리(m)를 구한다. 무효 깊이(0)와 보정값, 차량 앞단 기준을 반영한다.
         return StopLineResult(
             model_id=self._model_id,
             model_version=self._version,
             input_sequence=model_input.sequence,
             frame_id=meta.record_id,
             input_at=meta.aligned_at or meta.source_at,
-            observations=PerceptionObservations(),
-            mask=mask.tobytes(),
-            width=int(mask.shape[1]),
-            height=int(mask.shape[0]),
+            observations=road_observations(
+                model_input, pixels, width, height, self._approach
+            )
+            if self._approach is not None and meta.origin == "replay"
+            else PerceptionObservations(),
+            mask=pixels,
+            width=width,
+            height=height,
         )
 
 

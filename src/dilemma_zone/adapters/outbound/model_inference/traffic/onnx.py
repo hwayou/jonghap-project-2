@@ -7,10 +7,10 @@ from dilemma_zone.adapter_plugins import AdapterContext
 from dilemma_zone.application.ports.model_inference.dto import (
     ModelInput,
     ModelResult,
-    PerceptionObservations,
 )
 
 from ...common.onnx_bundle import load_bundle, rgb_image
+from ._target import SignalTargetTracker
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -34,6 +34,12 @@ class TrafficModelAdapter:
             context, "traffic_v2_onnx_utils"
         )
         self._np = import_module("numpy")
+        self._tracker = SignalTargetTracker(
+            context.signal_target,
+            replay_yellow_duration_s=context.replay_approach.yellow_duration_s
+            if context.replay_approach
+            else None,
+        )
 
     def infer(self, model_input: ModelInput) -> TrafficResult:
         bgr = self._np.asarray(rgb_image(model_input))[..., ::-1]
@@ -57,7 +63,7 @@ class TrafficModelAdapter:
             input_sequence=model_input.sequence,
             frame_id=meta.record_id,
             input_at=meta.aligned_at or meta.source_at,
-            observations=PerceptionObservations(),
+            observations=self._tracker.observe(model_input, detections),
             detections=detections,
         )
 

@@ -27,7 +27,7 @@ from dilemma_zone.application.ports.speed.port import (
 from .adapter_plugins import AdapterContext, load_adapter_factory
 from .adapters.outbound.camera import video_file
 from .adapters.outbound.clock._replay import ReplayFrameClock
-from .settings import MODEL_ROLES, Settings
+from .settings import MODEL_ROLES, ReplayApproach, Settings
 
 PORT_METHODS = {
     "clock": "now",
@@ -88,6 +88,11 @@ def build_adapters(
         )
     )
     file_input = camera_factory is video_file.build
+    replay_approach = None
+    if file_input:
+        replay_approach = settings.replay_approach or ReplayApproach(
+            max_skew_ns=settings.validation.max_skew_ns
+        )
     clock: ClockPort = _ConfiguredStartClock(settings.clock)
 
     def build(
@@ -118,6 +123,8 @@ def build_adapters(
                 options=options,
                 resources=resources,
                 model_id=role if role in MODEL_ROLES or video_speed else None,
+                signal_target=settings.signal_target,
+                replay_approach=replay_approach if role in MODEL_ROLES else None,
             ),
         )
         method = "estimate_speed" if video_speed else PORT_METHODS[role]

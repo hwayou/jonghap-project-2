@@ -3,6 +3,7 @@
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 
 from dilemma_zone.application.driving_state import DrivingState
 from dilemma_zone.application.inference_input_buffer import InferenceInputBuffer
@@ -89,6 +90,7 @@ class InferModelsService(InferModelsPort):
                 request = self.inference_input_buffer.acquire()
                 calls = []
                 if request is not None:
+                    request = replace(request, speed=self.store.snapshot().speed)
                     for model_id, worker in workers.items():
                         calls.append(worker.submit(self._run_model, model_id, request))
 

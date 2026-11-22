@@ -616,6 +616,7 @@ class InputPipelineTests(unittest.TestCase):
         state = self.inferencer.infer()
         one, two = (self.models[name].calls[-1] for name in ("model-1", "model-2"))
         self.assertIs(one, two)
+        self.assertIs(one.speed, state.speed)
         self.assertIs(one.frame, two.frame)
         self.assertIs(one.frame.rgb, two.frame.rgb)
         self.assertIs(one.frame.depth, two.frame.depth)

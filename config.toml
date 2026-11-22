@@ -27,6 +27,19 @@ stopline = "models/stopline/model/stopline71621_mnv2_deeplabv3lite_960x416.onnx"
 session_id = "driving-session"
 imu_enabled = false
 
+# 직진 대상 신호등 선택·추적에 사용하는 공통 설정.
+[signal_target]
+signal_roi = [0.48, 0.24, 0.53, 0.50]
+signal_hold_s = 0.4
+
+# 동영상 파일을 재생할 때 사용하는 거리·황색 지속시간 추정값.
+[replay_approach]
+lane_x = [0.42, 0.60]
+yellow_duration_s = 3.0
+horizon_y = 0.546
+height_times_focal_m_px = 1750.0
+front_offset_m = 1.3
+
 [clock]
 id = "board-monotonic"
 # 시계 팩터리에 전달할 초기 시각(나노초).

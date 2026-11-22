@@ -13,7 +13,12 @@ from typing import cast
 
 from ._adapter_files import load_file_module
 from .application.ports.clock.port import ClockPort
-from .settings import LEGACY_ADAPTER_ROLES, AdapterSettings
+from .settings import (
+    LEGACY_ADAPTER_ROLES,
+    AdapterSettings,
+    ReplayApproach,
+    SignalTargetSettings,
+)
 
 OUTBOUND = "dilemma_zone.adapters.outbound"
 _OUTBOUND_DIR = Path(__file__).resolve().parent / "adapters" / "outbound"
@@ -94,6 +99,8 @@ class AdapterContext:
     options: Mapping[str, object]
     resources: ExitStack
     model_id: str | None = None
+    replay_approach: ReplayApproach | None = None
+    signal_target: SignalTargetSettings = SignalTargetSettings()
 
 
 def _resolve_factory(role: str, adapter_id: str, config_dir: Path | None) -> object:
