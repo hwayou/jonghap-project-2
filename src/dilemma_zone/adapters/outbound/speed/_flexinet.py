@@ -13,17 +13,25 @@ from dilemma_zone.application.ports.speed.dto import (
     SpeedWindowSpec,
 )
 
-from ..common.onnx_bundle import cpu_session, model_path
+from ..common.onnx_bundle import (
+    OnnxBackend,
+    create_session,
+    model_path,
+)
 
 
 class FlexiNetSpeed:
     window = SpeedWindowSpec(radius=6, period_ns=500_000_000)
 
-    def __init__(self, context: AdapterContext) -> None:
+    def __init__(
+        self, context: AdapterContext, *, backend: OnnxBackend = "cpu"
+    ) -> None:
         self._clock = context.clock
         path = model_path(context)
         self._provider = f"flexinet-{path.stem}"
-        self._session = cpu_session(path)
+        if backend == "tidl":
+            self._provider += "-tidl"
+        self._session = create_session(context, path, backend)
         (model_input,) = self._session.get_inputs()
         if list(model_input.shape[1:]) != [13, 1, 64, 64]:
             raise ValueError("expected FlexiNet input [batch, 13, 1, 64, 64]")

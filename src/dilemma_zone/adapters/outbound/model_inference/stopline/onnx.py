@@ -9,7 +9,7 @@ from dilemma_zone.application.ports.model_inference.dto import (
     PerceptionObservations,
 )
 
-from ...common.onnx_bundle import load_bundle, rgb_image
+from ...common.onnx_bundle import OnnxBackend, load_bundle, rgb_image
 from ._replay import road_observations
 
 
@@ -21,12 +21,14 @@ class StopLineResult(ModelResult):
 
 
 class StopLineModelAdapter:
-    def __init__(self, context: AdapterContext) -> None:
+    def __init__(
+        self, context: AdapterContext, *, backend: OnnxBackend = "cpu"
+    ) -> None:
         if context.model_id is None:
             raise ValueError("정지선 어댑터에 모델 역할이 필요합니다")
         self._model_id = context.model_id
         self._session, self._helper, self._version = load_bundle(
-            context, "stopline71621_onnx_utils"
+            context, "stopline71621_onnx_utils", backend=backend
         )
         self._input_name = self._session.get_inputs()[0].name
         self._approach = context.replay_approach

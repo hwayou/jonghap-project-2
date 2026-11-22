@@ -40,7 +40,7 @@ class FlexiNetCacheTests(unittest.TestCase):
                 resources=resources,
             )
             with patch(
-                "dilemma_zone.adapters.outbound.speed._flexinet.cpu_session",
+                "dilemma_zone.adapters.outbound.speed._flexinet.create_session",
                 return_value=session,
             ):
                 adapter = FlexiNetSpeed(context)
