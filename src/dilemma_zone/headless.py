@@ -20,12 +20,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--config", type=Path, help="앱 실행 설정 (기본값: config.toml)"
     )
-    parser.add_argument("--frames", type=int, default=60, help="캡처할 프레임 수")
+    parser.add_argument("--frames", type=int, help="캡처할 최대 프레임 수 (생략하면 입력 종료까지 실행)")
     parser.add_argument("--fps", type=float, default=30.0, help="카메라 포트 조회 주기")
     parser.add_argument("--sync", action="store_true", help="추론 후 각 프레임을 출력")
     parser.add_argument("--snapshots", type=Path, help="원본 PPM을 저장할 새 디렉터리")
     args = parser.parse_args(argv)
-    if args.frames < 1:
+    if args.frames is not None and args.frames < 1:
         parser.error("--frames must be a positive integer")
     if not isfinite(args.fps) or args.fps <= 0:
         parser.error("--fps must be a positive finite number")
@@ -33,7 +33,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         settings = read_settings(args.config)
         with ExitStack() as resources:
-            adapters = build_adapters(settings, resources=resources)
+            adapters = build_adapters(settings, resources=resources, sync=args.sync)
             app = build_application(adapters, settings)
             app.runtime.run(
                 FrameProbe(sys.stderr, args.snapshots).render,

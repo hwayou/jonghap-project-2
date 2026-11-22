@@ -31,7 +31,7 @@ from .adapters.outbound.evidence import DiscardEvidence
 from .adapters.outbound.kinematic import KinematicConditions
 from .adapters.outbound.monotonic_clock import MonotonicClock
 from .adapters.outbound.notification import DiscardNotifications
-from .adapters.outbound.video_file import VideoFileCamera, is_video_path
+from .adapters.outbound.video_file import ReplayFrameClock, VideoFileCamera, is_video_path
 from .settings import MODEL_ROLES, Settings
 
 PORT_METHODS = {
@@ -87,6 +87,7 @@ def build_adapters(
     settings: Settings,
     *,
     resources: ExitStack | None = None,
+    sync: bool = False,
 ) -> AdapterBindings:
     """설정에서 지정한 어댑터를 생성한다. 지원하지 않는 이름이면 ValueError를 일으킨다."""
     selected = settings.adapters
@@ -125,12 +126,15 @@ def build_adapters(
         build = builtins.get(name)
         return build() if build is not None else cast(T, external(role, name))
 
-    clock = select(
-        "clock",
-        _builtin(
-            MonotonicClock, lambda: MonotonicClock(settings.clock.clock_id), "monotonic"
-        ),
-    )
+    if sync and is_video_path(selected.camera):
+        clock = ReplayFrameClock(settings.session_id)
+    else:
+        clock = select(
+            "clock",
+            _builtin(
+                MonotonicClock, lambda: MonotonicClock(settings.clock.clock_id), "monotonic"
+            ),
+        )
 
     camera: ReadCameraFramesPort
     if is_video_path(selected.camera):

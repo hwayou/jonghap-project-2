@@ -60,14 +60,19 @@ class DrivingRuntime:
         self,
         render: Callable[[DrivingState], None],
         *,
-        frame_count: int,
+        frame_count: int | None,
         fps: float,
         sync: bool = False,
+        stop: Event | None = None,
     ) -> int:
         """하드웨어 입력을 공유 상태에 게시하고 View에 불변 스냅샷을 전달한다."""
-        if frame_count < 1 or not isfinite(fps) or fps <= 0:
+        if (
+            (frame_count is not None and frame_count < 1)
+            or not isfinite(fps)
+            or fps <= 0
+        ):
             raise ValueError("frame count and capture rate must be positive")
-        finished = Event()
+        finished = stop if stop is not None else Event()
         count = 0
         with ExitStack() as resources:
             analyze = None
@@ -75,10 +80,14 @@ class DrivingRuntime:
                 analyze = resources.enter_context(self.open_sync_analysis())
             else:
                 resources.enter_context(self._frame_workers(render, finished))
-            while count < frame_count and not finished.is_set():
+            while (
+                frame_count is None or count < frame_count
+            ) and not finished.is_set():
                 started = monotonic()
                 try:
-                    captures = self.collector.capture(frame_count - count)
+                    captures = self.collector.capture(
+                        None if frame_count is None else frame_count - count
+                    )
                 except EOFError:
                     break
                 for state in captures:
@@ -90,7 +99,7 @@ class DrivingRuntime:
                         render(self.store.snapshot())
                     if finished.is_set():
                         break
-                if count < frame_count:
+                if frame_count is None or count < frame_count:
                     finished.wait(max(0.0, 1 / fps - (monotonic() - started)))
         return count
 
