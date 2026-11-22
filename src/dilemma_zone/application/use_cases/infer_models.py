@@ -23,6 +23,7 @@ from dilemma_zone.application.ports.model_inference.dto import (
     PerceptionObservations,
 )
 from dilemma_zone.application.ports.model_inference.port import ModelInferencePort
+from dilemma_zone.application.run_stats import RunStats
 from dilemma_zone.application.state_store import DrivingStateStore, record_evidence
 
 
@@ -53,6 +54,7 @@ class InferModelsService(InferModelsPort):
         clock: ClockPort,
         models: Mapping[str, ModelInferencePort],
         evidence: EvidencePort,
+        stats: RunStats | None = None,
     ) -> None:
         if set(models) != set(inference_input_buffer.model_ids):
             raise ValueError("model ports and buffer consumers must match")
@@ -65,6 +67,7 @@ class InferModelsService(InferModelsPort):
         self.clock = clock
         self.models = dict(models)
         self.evidence = evidence
+        self.stats = stats
 
     def infer(self) -> DrivingState:
         with self.open_workers() as submit:
@@ -126,8 +129,12 @@ class InferModelsService(InferModelsPort):
         try:
             result = self.models[model_id].infer(request)
             self._check(result, model_id, request)
+            if self.stats is not None:
+                self.stats.models[model_id].succeeded += 1
             return result
         except Exception as exc:
+            if self.stats is not None:
+                self.stats.models[model_id].failed += 1
             return Issue(code="model_failed", detail=f"{model_id}: {exc}")
         finally:
             self.inference_input_buffer.complete(model_id, request.sequence)

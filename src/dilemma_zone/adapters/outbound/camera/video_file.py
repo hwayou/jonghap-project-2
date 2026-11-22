@@ -101,6 +101,12 @@ class VideoFileCamera:
     def close(self) -> None:
         self._capture.release()
 
+    @property
+    def reported_frame_count(self) -> int | None:
+        """컨테이너가 제공하는 전체 프레임 수. 프레임 수가 불명이면 None."""
+        count = self._capture.get(self._cv2.CAP_PROP_FRAME_COUNT)
+        return int(count) if isfinite(count) and count > 0 else None
+
 
 def build(context: AdapterContext) -> VideoFileCamera:
     path = context.options.get("path")

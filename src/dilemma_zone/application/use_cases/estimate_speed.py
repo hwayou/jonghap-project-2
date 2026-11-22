@@ -15,6 +15,7 @@ from dilemma_zone.application.ports.speed.dto import (
     SpeedWindowSpec,
 )
 from dilemma_zone.application.ports.speed.port import EstimateSpeedPort
+from dilemma_zone.application.run_stats import RunStats
 from dilemma_zone.application.state_store import DrivingStateStore, record_evidence
 
 
@@ -25,11 +26,13 @@ class EstimateSpeedService:
         store: DrivingStateStore,
         clock: ClockPort,
         evidence: EvidencePort,
+        stats: RunStats | None = None,
     ) -> None:
         self.estimator = estimator
         self.store = store
         self.clock = clock
         self.evidence = evidence
+        self.stats = stats
         spec = estimator.window
         if not isinstance(spec, SpeedWindowSpec):
             raise ValueError("video speed inference requires a SpeedWindowSpec")
@@ -68,6 +71,8 @@ class EstimateSpeedService:
             self._next_ns += self._period
             if len(self._frames) == self._frames.maxlen:
                 self._pending = SpeedEstimationInput(frames=tuple(self._frames))
+                if self.stats is not None:
+                    self.stats.speed_windows_ready += 1
 
     def estimate_latest(self) -> bool:
         """완성된 최신 구간을 한 번 처리한다. 추론 중에도 캡처는 계속된다."""
@@ -108,6 +113,11 @@ class EstimateSpeedService:
                         ),
                     ),
                 )
+            if self.stats is not None:
+                if speed.value is None or speed.issues:
+                    self.stats.speed.failed += 1
+                else:
+                    self.stats.speed.succeeded += 1
             now = self.clock.now()
             state = self.store.publish_speed(speed)
             record_evidence(

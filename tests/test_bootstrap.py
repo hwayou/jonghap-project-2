@@ -25,6 +25,7 @@ from dilemma_zone.adapters.outbound.deceleration.fixed import (
 )
 from dilemma_zone.adapters.outbound.output.console import ConsoleOutput
 from dilemma_zone.application.ports.common.dto import TimePoint
+from dilemma_zone.application.ports.model_inference.dto import ModelInput, ModelResult
 from dilemma_zone.application.ports.model_inference.port import ModelInferencePort
 from dilemma_zone.application.ports.output.dto import OutputRequest
 from dilemma_zone.application.ports.speed.port import ReadSpeedObservationPort
@@ -46,6 +47,51 @@ class BootstrapTests(unittest.TestCase):
             config.write_text(SIMULATION_CONFIG.read_text())
             with patch("dilemma_zone.settings.DEFAULT_CONFIG_PATH", config):
                 self.assertEqual(load_settings([]), read_settings(config))
+
+    def test_cli_stats_count_model_failures_even_if_last_state_is_repeated(
+        self,
+    ) -> None:
+        original = InjectedModel.infer
+
+        def infer(model: InjectedModel, request: ModelInput) -> ModelResult:
+            if model.model_id == "traffic" and request.sequence == 2:
+                raise OSError("camera inference failed")
+            return original(model, request)
+
+        states, frames = io.StringIO(), io.StringIO()
+        with (
+            patch.object(InjectedModel, "infer", infer),
+            redirect_stdout(states),
+            redirect_stderr(frames),
+        ):
+            self.assertEqual(
+                headless_main(
+                    [
+                        "--config",
+                        str(SIMULATION_CONFIG),
+                        "--sync",
+                        "--frames",
+                        "3",
+                        "--fps",
+                        "1000",
+                        "--stats",
+                    ]
+                ),
+                0,
+            )
+        summary = json.loads(states.getvalue().splitlines()[-1])
+        self.assertEqual(summary["event"], "run_stats")
+        self.assertIsNone(summary["source_file_frames"])
+        self.assertEqual(summary["captured_frames"], 3)
+        self.assertEqual(summary["probe_skipped_frames"], 0)
+        self.assertEqual(
+            summary["models"]["traffic"], {"succeeded": 2, "failed": 1, "skipped": 0}
+        )
+        self.assertEqual(
+            summary["models"]["stopline"], {"succeeded": 3, "failed": 0, "skipped": 0}
+        )
+        self.assertIsNone(summary["speed_windows"])
+        self.assertGreaterEqual(summary["process_cpu_percent"], 0)
 
     def test_evidence_saves_speed_observations_and_identifies_runs(self) -> None:
         custom = SIMULATION_CONFIG.read_text().replace(

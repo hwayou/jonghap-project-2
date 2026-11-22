@@ -3,6 +3,7 @@
 from contextlib import ExitStack
 from dataclasses import dataclass
 
+from dilemma_zone.application.run_stats import RunStats
 from dilemma_zone.application.state_store import DrivingStateStore
 
 from .adapter_factory import AdapterBindings, build_adapters
@@ -35,7 +36,9 @@ class Application:
     store: DrivingStateStore
 
 
-def build_application(adapters: AdapterBindings, settings: Settings) -> Application:
+def build_application(
+    adapters: AdapterBindings, settings: Settings, *, stats: RunStats | None = None
+) -> Application:
     """주어진 어댑터와 설정을 한 세션의 앱으로 조립한다.
 
     1. 모든 유스케이스가 공유할 상태 저장소와 수집·추론이 공유할 입력 버퍼를 만든다.
@@ -54,7 +57,7 @@ def build_application(adapters: AdapterBindings, settings: Settings) -> Applicat
                 "[models].speed selects video inference: speed must implement EstimateSpeedPort"
             )
         speed_estimation = EstimateSpeedService(
-            adapters.speed, store, adapters.clock, adapters.evidence
+            adapters.speed, store, adapters.clock, adapters.evidence, stats
         )
     else:
         if not isinstance(adapters.speed, ReadSpeedObservationPort):
@@ -89,6 +92,7 @@ def build_application(adapters: AdapterBindings, settings: Settings) -> Applicat
         clock=adapters.clock,
         models=adapters.models,
         evidence=adapters.evidence,
+        stats=stats,
     )
     decider = DilemmaZoneDecisionService(
         store=store,

@@ -12,6 +12,7 @@ class FrameProbe:
     def __init__(self, log: TextIO, snapshots: Path | None = None) -> None:
         self.log = log
         self.snapshots = snapshots
+        self.frames_reported = 0
         if snapshots is not None:
             snapshots.mkdir(parents=True, exist_ok=False)
 
@@ -51,3 +52,4 @@ class FrameProbe:
             file=self.log,
             flush=True,
         )
+        self.frames_reported += 1

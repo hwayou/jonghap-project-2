@@ -18,6 +18,7 @@ from dilemma_zone.application.ports.speed.dto import (
     SpeedEstimationInput,
     SpeedWindowSpec,
 )
+from dilemma_zone.application.run_stats import RunStats
 from dilemma_zone.bootstrap import build_application
 from dilemma_zone.settings import read_settings
 
@@ -58,6 +59,27 @@ class SpeedEstimationTests(unittest.TestCase):
                 output="simulation_fixtures:build_output",
             ),
             model_paths={"speed": Path("speed.onnx")},
+        )
+
+    def test_stats_count_ready_windows_even_when_replaced_before_inference(
+        self,
+    ) -> None:
+        adapters = build_adapters(self.video, resources=self.resources)
+        stats = RunStats(adapters.models)
+        runtime = build_application(adapters, self.video, stats=stats).runtime
+        worker = runtime.speed_estimation
+        assert worker and isinstance(adapters.speed, ExampleEstimator)
+        assert isinstance(adapters.clock, ManualClock)
+        for _ in range(4):
+            runtime.collect_hardware()
+            adapters.clock.advance(10)
+        self.assertTrue(worker.estimate_latest())
+        adapters.speed.fail = True
+        runtime.collect_hardware()
+        self.assertTrue(worker.estimate_latest())
+        self.assertEqual(stats.speed_windows_ready, 3)
+        self.assertEqual(
+            stats.speed.summary(3), {"succeeded": 1, "failed": 1, "skipped": 1}
         )
 
     def test_wrong_speed_contract_rejected_at_assembly(self) -> None:
