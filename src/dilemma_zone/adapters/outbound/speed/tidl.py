@@ -6,8 +6,8 @@ from dilemma_zone.application.ports.speed.port import (
     ReadSpeedObservationPort,
 )
 
-from . import configured
+from . import onnx
 
 
 def build(context: AdapterContext) -> ReadSpeedObservationPort | EstimateSpeedPort:
-    return configured.build(context, backend="tidl")
+    return onnx.build(context, backend="tidl")

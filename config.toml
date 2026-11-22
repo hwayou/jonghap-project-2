@@ -3,7 +3,7 @@
 # camera 어댑터에 영상의 경로를 설정하면 자동으로 영상재생 어댑터를 주입함.
 camera = "fixtures/video/sample01.mp4"
 clock = "src/dilemma_zone/adapters/outbound/clock/monotonic.py"
-speed = "src/dilemma_zone/adapters/outbound/speed/configured.py"
+speed = "src/dilemma_zone/adapters/outbound/speed/onnx.py"
 deceleration = "src/dilemma_zone/adapters/outbound/deceleration/fixed.py"
 
 traffic = "src/dilemma_zone/adapters/outbound/model_inference/traffic/onnx.py"
@@ -19,7 +19,7 @@ path = "output/evidence/observations.jsonl"
 
 [models]
 # ONNX 경로를 지정하면 영상 속도를 추정한다. 빈 문자열이면 센서 속도를 조회한다.
-speed = "models/speed/model/nuimages-l1.onnx"
+speed = "models/speed/model/nuimages-l1-j721e.onnx"
 traffic = "models/traffic/model/traffic_v2_yolox_nano_lite_960x416.onnx"
 stopline = "models/stopline/model/stopline71621_mnv2_deeplabv3lite_960x416.onnx"
 

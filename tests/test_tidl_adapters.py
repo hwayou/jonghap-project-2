@@ -3,6 +3,7 @@ import sys
 import unittest
 from contextlib import ExitStack
 from dataclasses import replace
+from hashlib import sha256
 from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -99,6 +100,23 @@ class TidlAdapterTests(unittest.TestCase):
                     ],
                 )
                 self.session.disable_fallback.assert_called_with()
+
+    def test_packaged_artifacts_reject_the_wrong_onnx_graph(self) -> None:
+        model = self.root / "model/speed.onnx"
+        model.parent.mkdir()
+        model.write_bytes(b"upstream graph")
+        artifacts = self.root / "artifacts"
+        artifacts.mkdir()
+        (artifacts / "subgraph_0_tidl_net.bin").touch()
+        (artifacts / "subgraph_0_tidl_io_1.bin").touch()
+        (artifacts / "model.sha256").write_text(
+            sha256(b"deployment graph").hexdigest() + "\n"
+        )
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            create_session(self.context, model, "tidl")
+        self.ort.InferenceSession.assert_not_called()
+        model.write_bytes(b"deployment graph")
+        self.assertIs(create_session(self.context, model, "tidl"), self.session)
 
     @unittest.skipUnless(
         find_spec("numpy") and find_spec("PIL"), "requires model dependencies"

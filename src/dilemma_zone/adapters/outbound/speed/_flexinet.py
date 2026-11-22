@@ -16,6 +16,7 @@ from dilemma_zone.application.ports.speed.dto import (
 from ..common.onnx_bundle import (
     OnnxBackend,
     create_session,
+    load_model_helper,
     model_path,
 )
 
@@ -38,12 +39,17 @@ class FlexiNetSpeed:
         self._input_name = model_input.name
         self._image = import_module("PIL.Image")
         self._np = import_module("numpy")
+        helper_path = path.parent.parent / "nuimages_l1_onnx_utils.py"
+        self._helper = load_model_helper(helper_path) if helper_path.is_file() else None
         self._samples: dict[ObservationMeta, Any] = {}
 
     def _prepare_sample(self, rgb: RgbImage) -> Any:
         if rgb.encoding != "rgb8":
             raise ValueError(f"expected rgb8, got {rgb.encoding}")
         image = self._image.frombytes("RGB", (rgb.width, rgb.height), rgb.data)
+        if self._helper is not None:
+            return self._helper.prepare_sample(image)
+        # 전·후처리 파일 없이 ONNX 하나만 지정한 기존 배포도 지원한다.
         gray = image.convert("L").resize((64, 64), self._image.Resampling.BILINEAR)
         return self._np.asarray(gray, dtype=self._np.float32) / 127.5 - 1
 
@@ -59,11 +65,17 @@ class FlexiNetSpeed:
             window[frame.meta] = sample
             samples.append(sample)
         self._samples = window
-        tensor = self._np.stack(samples)[None, :, None]
+        tensor = (
+            self._helper.prepare_input(samples)
+            if self._helper is not None
+            else self._np.stack(samples)[None, :, None]
+        )
         (output,) = self._session.run(None, {self._input_name: tensor})
         meta = request.reference_frame.meta
         return CenterFrameSpeed(
-            value=float(output.item()),
+            value=self._helper.decode(output)
+            if self._helper is not None
+            else float(output.item()),
             lookahead_ns=self.window.radius * self.window.period_ns,
             meta=replace(
                 meta,

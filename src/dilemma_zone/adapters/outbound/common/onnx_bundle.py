@@ -1,6 +1,7 @@
 """모델 패키지의 전·후처리와 선택한 ONNX 실행 세션을 불러온다."""
 
 import os
+from hashlib import file_digest
 from importlib import import_module
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -38,6 +39,16 @@ def _tidl_options(context: AdapterContext, path: Path) -> dict[str, str]:
         raise FileNotFoundError(
             f"{context.model_id}: TIDL 컴파일 산출물을 찾을 수 없습니다: {artifacts}"
         )
+    # 같은 모델 폴더에 원본과 보드용 그래프가 함께 있을 때 노드 번호의 오적용을 막는다.
+    checksum = artifacts / "model.sha256"
+    if checksum.is_file():
+        expected = checksum.read_text(encoding="ascii").strip()
+        with path.open("rb") as model:
+            actual = file_digest(model, "sha256").hexdigest()
+        if actual != expected:
+            raise ValueError(
+                f"{context.model_id}: {path.name}과 TIDL 산출물의 모델 SHA-256이 다릅니다: {artifacts}"
+            )
     for net in networks:
         io_pattern = net.name.removesuffix("net.bin") + "io_*.bin"
         if not any(io.is_file() for io in artifacts.glob(io_pattern)):
