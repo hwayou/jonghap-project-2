@@ -1,0 +1,46 @@
+# 반복 가능한 테스트에 사용하는 모의 주행 설정이다.
+[application]
+session_id = "test-session"
+# false면 IMU 없이 RGB·depth 프레임만으로 추론한다.
+imu_enabled = true
+
+[clock]
+id = "test-clock"
+# 시험용 단조 시계의 시작 시각(나노초).
+ns = 2_000_000_000
+
+[adapters]
+clock = "simulation_fixtures:build_clock"
+camera = "simulation_fixtures:build_camera"
+imu = "simulation_fixtures:build_imu"
+speed = "simulation_fixtures:build_speed"
+traffic = "simulation_fixtures:build_model"
+stopline = "simulation_fixtures:build_model"
+algorithm = "simulation_fixtures:build_algorithm"
+deceleration = "fixed"
+notification = "simulation_fixtures:build_notifications"
+output = "console"
+evidence = "simulation_fixtures:build_evidence"
+
+[buffer]
+max_frames = 8
+max_imu_samples = 64
+max_in_flight = 2
+imu_window_ns = 100_000_000
+
+[validation]
+max_age_ns = 5_000_000_000
+max_skew_ns = 500_000_000
+recovery_window_ns = 1_000_000_000
+require_arrival_time = true
+require_acceleration = false
+
+[parameters]
+version = "test-settings-v1"
+source = "synthetic test fixture"
+reaction_time_s = 1.0
+time_margin_s = 0.2
+distance_margin_m = 1.0
+
+[delivery]
+# repeat_interval_ns를 생략하면 직전에 성공한 알림과 내용이 같을 때 전달을 건너뛴다.

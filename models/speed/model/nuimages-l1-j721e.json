@@ -1,0 +1,141 @@
+{
+  "model": "FlexiNet nuImages L1",
+  "model_file": "nuimages-l1-j721e.onnx",
+  "sha256": "e5841a46daed118c08060a7a622e1fb4eea52fb00c4d479da2bb6cb34b15d598",
+  "upstream": {
+    "file": "nuimages-l1.onnx",
+    "sha256": "819ca9c9be266c36074889074e096cf6f464f06a710e63f78e5ca9f01ae75e43",
+    "url": "https://github.com/Geekgineer/FlexiNet/blob/e25127f6912733213d46881d1139c9632e2f0114/onnx_export/exported_models/checkpoint_epoch_100_nuimage_L1_best.onnx"
+  },
+  "input": {
+    "name": "input",
+    "shape": [
+      1,
+      13,
+      1,
+      64,
+      64
+    ],
+    "dtype": "float32",
+    "sample_period_s": 0.5,
+    "preprocess": "RGB to PIL L, bilinear resize to 64x64, pixel / 127.5 - 1, oldest sample first"
+  },
+  "output": {
+    "name": "output",
+    "shape": [
+      1,
+      1
+    ],
+    "unit": "m/s",
+    "reference_sample_index": 6
+  },
+  "deployment": {
+    "soc": "J721E / TDA4VM (am68pa)",
+    "tools": "edgeai-tidl-tools 11_00_06_00",
+    "onnxruntime": "TI 1.15.0",
+    "backend": "TIDLExecutionProvider + CPUExecutionProvider",
+    "tensor_bits": 16,
+    "onnx_opset": 17,
+    "transform": "Fixed batch 1, onnxsim 0.4.35, symbolic shape inference. Reshape [N,C,T,H,W] to [N,C,T*H,W] around the spatial branch 1x1x1 convolution; use unchanged weights as a 1x1 Conv2D, then restore its output shape.",
+    "offloaded_nodes": [
+      "sfe_pointwise_2d"
+    ],
+    "cpu_nodes": 48,
+    "subgraphs": 1,
+    "artifacts": {
+      "allowedNode.txt": "10ff839602c7a6fdf4661396078be614f2c9e49351acb38479b709843d974e2b",
+      "onnxrtMetaData.txt": "a0e3c886fecfeb4593f5ff60b067bea830ba8d95d5d76d99bfa6ba3f7ca4b358",
+      "subgraph_0_tidl_net.bin": "deac1f2920dcf4740037edd0fc70b9fefb39c3bfc3e342d3715895710155e8e6",
+      "subgraph_0_tidl_io_1.bin": "622d3773b81f3f1b30b15f5de1dd15e51209ff19a8beb571e2b3ff2590754ee5"
+    },
+    "rebuild_from_project_root": "python3 models/speed/build_tidl.py models/speed/model/nuimages-l1.onnx /tmp/flexinet-new-bundle fixtures/video/sample0[1-8].mp4"
+  },
+  "calibration": {
+    "windows": [
+      "sample01.mp4:0s",
+      "sample02.mp4:0s",
+      "sample03.mp4:0s",
+      "sample04.mp4:0.5s",
+      "sample05.mp4:4s",
+      "sample06.mp4:3s",
+      "sample07.mp4:4.5s",
+      "sample08.mp4:10.5s"
+    ],
+    "window_time": "clip start time of first sample"
+  },
+  "validation": {
+    "environment": "x86 TI host emulation; physical board not tested",
+    "reference": "original upstream ONNX on CPU, same input windows (no ground-truth vehicle speeds)",
+    "windows": [
+      "sample09.mp4:0s",
+      "sample09.mp4:2s",
+      "sample09.mp4:4.5s",
+      "sample09.mp4:6.5s",
+      "sample09.mp4:9s",
+      "sample10.mp4:0s",
+      "sample10.mp4:2s",
+      "sample10.mp4:4s",
+      "sample10.mp4:6s",
+      "sample10.mp4:8.5s",
+      "sample11.mp4:0s",
+      "sample11.mp4:2.5s",
+      "sample11.mp4:5s",
+      "sample11.mp4:7.5s",
+      "sample11.mp4:10.5s",
+      "sample12.mp4:0s",
+      "sample12.mp4:2.5s",
+      "sample12.mp4:5.5s",
+      "sample12.mp4:8.5s",
+      "sample12.mp4:11.5s"
+    ],
+    "count": 20,
+    "fp32_deployment_vs_reference_max_abs_mps": 0.0,
+    "tidl_vs_reference_mae_mps": 0.0068266868591308595,
+    "tidl_vs_reference_max_abs_mps": 0.027461528778076172,
+    "tidl_vs_reference_rmse_mps": 0.010179677978811384,
+    "reference_mps": [
+      7.339031219482422,
+      9.313950538635254,
+      7.705196857452393,
+      6.2313642501831055,
+      2.33878755569458,
+      7.1859822273254395,
+      6.657480716705322,
+      6.546847343444824,
+      6.107853412628174,
+      2.767857313156128,
+      6.58455753326416,
+      6.891823768615723,
+      8.388673782348633,
+      7.12266731262207,
+      2.919369697570801,
+      5.100522994995117,
+      4.881171226501465,
+      5.983915328979492,
+      7.459806442260742,
+      2.382584571838379
+    ],
+    "tidl_mps": [
+      7.341984272003174,
+      9.325421333312988,
+      7.706023216247559,
+      6.230868339538574,
+      2.3397512435913086,
+      7.188028335571289,
+      6.654845237731934,
+      6.538835048675537,
+      6.098052024841309,
+      2.764857769012451,
+      6.578076362609863,
+      6.86899995803833,
+      8.373897552490234,
+      7.120874881744385,
+      2.918982982635498,
+      5.100255966186523,
+      4.881766319274902,
+      5.97122859954834,
+      7.432344913482666,
+      2.375526189804077
+    ]
+  }
+}

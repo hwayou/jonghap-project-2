@@ -1,0 +1,149 @@
+{
+  "model": "TI YOLOX-nano-lite (edgeai-mmdetection), 신호등 7클래스",
+  "ti_commit": "c7a97e43b760522f3d4e443780a19a895a1ce1b7",
+  "run": "outputs/runs/traffic_v2_top960_30ep_01",
+  "checkpoint": "outputs/runs/traffic_v2_top960_30ep_01/best_coco_bbox_mAP_epoch_28.pth",
+  "selected_by": "val mAP (traffic_v2 val 5,688장), test 미사용",
+  "classes": [
+    "red",
+    "yellow",
+    "green",
+    "green arrow",
+    "red and green arrow",
+    "green and green arrow",
+    "etc"
+  ],
+  "input": {
+    "name": "images",
+    "shape": [
+      1,
+      3,
+      416,
+      960
+    ],
+    "dtype": "float32",
+    "color": "BGR",
+    "range": [
+      0,
+      255
+    ],
+    "normalization": "none"
+  },
+  "preprocess": {
+    "source_wh": [
+      1920,
+      1080
+    ],
+    "crop_xyxy": [
+      0,
+      0,
+      1920,
+      832
+    ],
+    "scale": 0.5,
+    "resize": "학습 데이터는 PIL BILINEAR(축소 안티앨리어싱). OpenCV 는 INTER_AREA"
+  },
+  "outputs": [
+    {
+      "name": "p8",
+      "shape": [
+        1,
+        12,
+        52,
+        120
+      ]
+    },
+    {
+      "name": "p16",
+      "shape": [
+        1,
+        12,
+        26,
+        60
+      ]
+    },
+    {
+      "name": "p32",
+      "shape": [
+        1,
+        12,
+        13,
+        30
+      ]
+    }
+  ],
+  "output_layout": "채널 0~3 dx,dy,log w,log h (stride 단위) / 4 objectness 로짓 / 5~11 클래스 로짓",
+  "postprocess": "traffic_v2_onnx_utils.decode: 점수 = sigmoid(obj)*max sigmoid(cls), 클래스별 NMS IoU 0.65",
+  "opset": 11,
+  "onnx_ops": {
+    "Conv": 84,
+    "Relu": 74,
+    "Add": 7,
+    "Concat": 16,
+    "MaxPool": 6,
+    "Constant": 4,
+    "Resize": 2
+  },
+  "onnx_sha256": "ba868463853d9521d449b02483936e03f0c2afda530ee42b7791de43d09898f9",
+  "pytorch_onnx_head_check": [
+    {
+      "input": "val_image",
+      "max_abs_error": 0.0001697540283203125,
+      "shapes": [
+        [
+          1,
+          12,
+          52,
+          120
+        ],
+        [
+          1,
+          12,
+          26,
+          60
+        ],
+        [
+          1,
+          12,
+          13,
+          30
+        ]
+      ]
+    },
+    {
+      "input": "random",
+      "max_abs_error": 2.6702880859375e-05,
+      "shapes": [
+        [
+          1,
+          12,
+          52,
+          120
+        ],
+        [
+          1,
+          12,
+          26,
+          60
+        ],
+        [
+          1,
+          12,
+          13,
+          30
+        ]
+      ]
+    }
+  ],
+  "final_detection_check": {
+    "images": 60,
+    "score_thr": 0.3,
+    "mmdet_detections": 134,
+    "onnx_utils_detections": 134,
+    "matched_same_class": 134,
+    "min_iou": 0.999995,
+    "max_score_diff": 1.6689300537109375e-06,
+    "max_coord_diff_px": 6.103515625e-05,
+    "status": "PASS"
+  }
+}
