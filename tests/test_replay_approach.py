@@ -143,6 +143,23 @@ class ReplayApproachTests(unittest.TestCase):
             self.assertIsNone(result.signal.value)
 
     @unittest.skipUnless(find_spec("numpy"), "requires CPU model dependencies")
+    def test_same_view_resized_preserves_stop_line_distance(self) -> None:
+        req = request(1)
+        for width, height, row in ((1920, 1080, 560), (1440, 810, 420)):
+            with self.subTest(width=width, height=height):
+                rgb = replace(req.frame.rgb, width=width, height=height, data=bytes(3 * width * height))
+                depth = replace(req.frame.depth, width=width, height=height, data=bytes(2 * width * height))
+                scaled = replace(req, frame=replace(req.frame, rgb=rgb, depth=depth))
+                mask = bytearray(width * height)
+                start = row * width
+                mask[start:start + width] = bytes([1]) * width
+                motion = road_observations(
+                    scaled, bytes(mask), width, height, PROFILE, pixel_scale=height / 1080
+                ).motion
+                assert motion.distance
+                self.assertEqual(motion.distance.value, 5.0)
+
+    @unittest.skipUnless(find_spec("numpy"), "requires CPU model dependencies")
     def test_stop_line_distance_and_eta_require_lane_and_compatible_speed(self) -> None:
         req = request(32)
         speed = Observation(

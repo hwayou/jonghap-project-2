@@ -24,6 +24,7 @@ from dilemma_zone.adapters.outbound.deceleration.fixed import (
     FixedDecelerationAdapter,
 )
 from dilemma_zone.adapters.outbound.output.console import ConsoleOutput
+from dilemma_zone.application.ports.camera.dto import RgbImage
 from dilemma_zone.application.ports.common.dto import TimePoint
 from dilemma_zone.application.ports.model_inference.dto import ModelInput, ModelResult
 from dilemma_zone.application.ports.model_inference.port import ModelInferencePort
@@ -241,8 +242,10 @@ class BootstrapTests(unittest.TestCase):
         capture.read.side_effect = [(True, object())] * frame_count + [(False, None)]
         cv2 = Mock()
         cv2.VideoCapture.return_value = capture
-        cv2.cvtColor.return_value.shape = (2, 3, 3)
-        cv2.cvtColor.return_value.tobytes.return_value = bytes(18)
+        pool = self.enterContext(patch("dilemma_zone.adapters.outbound.camera.video_file.RgbFramePool"))
+        pool.return_value.convert.return_value = RgbImage(
+            data=bytes(18), width=3, height=2, encoding="rgb8"
+        )
         states, frames = io.StringIO(), io.StringIO()
 
         with TemporaryDirectory() as directory:
@@ -312,8 +315,10 @@ class BootstrapTests(unittest.TestCase):
             cap = cv2.VideoCapture.return_value
             cap.get.return_value = 30.0
             cap.read.side_effect = [(True, object())] * 31 + [(False, None)]
-            cv2.cvtColor.return_value.shape = (1, 1, 3)
-            cv2.cvtColor.return_value.tobytes.return_value = bytes(3)
+            pool = self.enterContext(patch("dilemma_zone.adapters.outbound.camera.video_file.RgbFramePool"))
+            pool.return_value.convert.return_value = RgbImage(
+                data=bytes(3), width=1, height=1, encoding="rgb8"
+            )
             settings = replace(
                 settings, adapters=replace(settings.adapters, camera=str(video))
             )

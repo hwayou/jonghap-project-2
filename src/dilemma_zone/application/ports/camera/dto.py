@@ -6,7 +6,7 @@ from math import isfinite
 from dilemma_zone.application.ports.common.dto import ObservationMeta
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
+@dataclass(frozen=True, slots=True, kw_only=True, weakref_slot=True)
 class RgbImage:
     """원본 영상의 크기와 인코딩을 담는다. rgb8은 픽셀당 3바이트를 연속으로 저장한다."""
 

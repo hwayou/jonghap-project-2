@@ -1,5 +1,6 @@
 """정지선 분할 ONNX의 전·후처리를 모델 포트에 연결한다."""
 
+from threading import Lock
 
 from dilemma_zone.adapter_plugins import AdapterContext
 from dilemma_zone.application.ports.model_inference.dto import (
@@ -8,7 +9,8 @@ from dilemma_zone.application.ports.model_inference.dto import (
     StopLineResult,
 )
 
-from ...common.onnx_bundle import OnnxBackend, load_bundle, rgb_image
+from ...common.onnx_bundle import OnnxBackend, load_bundle, rgb_array
+from ._pixels import StopLineProcessor
 from ._replay import road_observations
 
 __all__ = ["StopLineResult", "StopLineModelAdapter", "build"]
@@ -26,14 +28,22 @@ class StopLineModelAdapter:
         )
         self._input_name = self._session.get_inputs()[0].name
         self._approach = context.replay_approach
+        self._processor: StopLineProcessor | None = None
+        self._lock = Lock()
 
     def infer(self, model_input: ModelInput) -> StopLineResult:
-        tensor, _ = self._helper.preprocess(rgb_image(model_input))
-        logits = self._session.run(None, {self._input_name: tensor})[0]
-        mask = self._helper.postprocess(logits)
+        frame_rgb = rgb_array(model_input)
+        height, width = frame_rgb.shape[:2]
+        # 입력 텐서를 채울 때부터 결과를 bytes로 복사할 때까지 세션 버퍼를 소유한다.
+        with self._lock:
+            processor = self._processor
+            if processor is None or processor.frame_size != (width, height):
+                processor = StopLineProcessor(self._helper, (width, height))
+                self._processor = processor
+            tensor = processor.input_tensor(frame_rgb)
+            logits = self._session.run(None, {self._input_name: tensor})[0]
+            pixels = processor.mask_bytes(logits)
         meta = model_input.frame.meta
-        pixels = mask.tobytes()
-        height, width = map(int, mask.shape)
         # TODO: 실물 입력에서는 선택한 차로의 정지선 마스크와 정렬된 frame.depth로
         # 정지선까지의 거리(m)를 구한다. 무효 깊이(0)와 보정값, 차량 앞단 기준을 반영한다.
         return StopLineResult(
@@ -43,7 +53,7 @@ class StopLineModelAdapter:
             frame_id=meta.record_id,
             input_at=meta.aligned_at or meta.source_at,
             observations=road_observations(
-                model_input, pixels, width, height, self._approach
+                model_input, pixels, width, height, self._approach, pixel_scale=processor.pixel_scale
             )
             if self._approach is not None and meta.origin == "replay"
             else PerceptionObservations(),

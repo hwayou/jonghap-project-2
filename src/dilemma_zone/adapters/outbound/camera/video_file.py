@@ -5,11 +5,12 @@ from math import isfinite
 from pathlib import Path
 
 from dilemma_zone.adapter_plugins import AdapterContext
-from dilemma_zone.application.ports.camera.dto import CameraFrame, DepthImage, RgbImage
+from dilemma_zone.application.ports.camera.dto import CameraFrame, DepthImage
 from dilemma_zone.application.ports.clock.port import ClockPort
 from dilemma_zone.application.ports.common.dto import ObservationMeta, TimePoint
 
 from ..clock._replay import ReplayFrameClock
+from ._rgb_pool import RgbFramePool
 
 VIDEO_SUFFIXES = {".avi", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".webm"}
 
@@ -40,6 +41,7 @@ class VideoFileCamera:
         self._session_id = session_id
         self._sequence = 0
         self._depth: DepthImage | None = None
+        self._rgb_pool = RgbFramePool(self._cv2)
         self._capture = self._cv2.VideoCapture(str(path))
         try:
             if not self._capture.isOpened():
@@ -65,8 +67,8 @@ class VideoFileCamera:
         received = (
             source if isinstance(self._clock, ReplayFrameClock) else self._clock.now()
         )
-        rgb = self._cv2.cvtColor(bgr, self._cv2.COLOR_BGR2RGB)
-        height, width = map(int, rgb.shape[:2])
+        rgb = self._rgb_pool.convert(bgr)
+        height, width = rgb.height, rgb.width
         depth = self._depth
         if depth is None or (depth.width, depth.height) != (width, height):
             depth = DepthImage(
@@ -88,9 +90,7 @@ class VideoFileCamera:
                 configuration_id=self._path.name,
                 calibration_id="rgb-only-depth-unavailable",
             ),
-            rgb=RgbImage(
-                width=width, height=height, data=rgb.tobytes(), encoding="rgb8"
-            ),
+            rgb=rgb,
             depth=depth,
         )
         if isinstance(self._clock, ReplayFrameClock):

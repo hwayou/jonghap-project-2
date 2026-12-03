@@ -47,6 +47,17 @@ Linux와 Python 3.12 이상을 사용합니다.
 camera = "fixtures/video/sample02.mp4"
 ```
 
+같은 화각의 16:9 영상을 축소해도 정지선 관심 영역, 표시 마스크와 거리 계산은 입력 해상도에 맞춰집니다. 거리 보정값은 모델의 기준 해상도(1920×1080) 단위로 둡니다. 15 FPS 샘플에서 각 프레임의 검출을 화면으로 확인하려면 `./run --sync --fps 15`를 실행합니다.
+
+1440×810·15 FPS 샘플은 원본에서 다음과 같이 생성합니다. 생성한 파일을 `[adapters].camera`에 지정합니다.
+
+```bash
+ffmpeg -i fixtures/video/sample01.mp4 -map 0:v:0 -an \
+  -vf "select='not(mod(n,2))',setpts=N/(15*TB),scale=1440:810:flags=area" \
+  -r 15 -c:v libx264 -preset veryfast -crf 18 -g 15 -pix_fmt yuv420p \
+  fixtures/video/sample01_1440x810_15fps.mp4
+```
+
 ## C. 보드에서 실행하기
 
 보드에도 코드와 모델, 샘플 영상을 복사하고 A의 2단계처럼 가상환경을 만듭니다. 화면 없이 CPU 추론을 시험할 때는 `python -m pip install -e '.[replay,cpu-inference]'`로 의존성을 설치합니다.
@@ -71,6 +82,8 @@ traffic = "src/dilemma_zone/adapters/outbound/model_inference/traffic/tidl.py"
 stopline = "src/dilemma_zone/adapters/outbound/model_inference/stopline/tidl.py"
 speed = "src/dilemma_zone/adapters/outbound/speed/tidl.py"
 ```
+
+신호등·정지선은 CPU와 TIDL에서 같은 RGB 입력을 OpenCV `INTER_AREA`로 축소합니다. 신호등은 축소한 뒤 BGR로 변환하고, 정지선은 채널별 정규화 표(LUT)를 재사용 텐서에 직접 씁니다. 이 변경으로 학습 기준 PIL 양선형 축소와는 검출 상자·마스크가 달라질 수 있습니다. 모델 패키지의 학습 기준 함수는 오프라인 비교에 사용할 수 있습니다.
 
 각 어댑터는 해당 모델 패키지의 `artifacts/`를 읽습니다. CPU로 돌아갈 때는 해당 어댑터를 `onnx.py`로 바꿉니다.
 
@@ -121,3 +134,5 @@ camera = "src/dilemma_zone/adapters/outbound/camera/_board.py"
 | `models/{traffic,stopline,speed}/model/` | 신호등·정지선·속도 ONNX 모델 위치 |
 | [adapters/outbound/](src/dilemma_zone/adapters/outbound/) | 카메라, 속도 센서, 모델 등의 어댑터 위치 |
 | [config.toml](config.toml) | 실행 설정 |
+
+TDA4VM 최적화 전후 수치와 발표용 CSV는 [이슈 #88 실험 자료](docs/evaluation/issue-88/README.md)에 정리했습니다.

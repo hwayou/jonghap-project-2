@@ -75,7 +75,13 @@ def _arrival(
 
 
 def road_observations(
-    request: ModelInput, mask: bytes, width: int, height: int, profile: ReplayApproach
+    request: ModelInput,
+    mask: bytes,
+    width: int,
+    height: int,
+    profile: ReplayApproach,
+    *,
+    pixel_scale: float = 1.0,
 ) -> PerceptionObservations:
     np = import_module("numpy")
     source = request.frame.meta
@@ -85,12 +91,11 @@ def road_observations(
         raise ValueError("stop-line mask must use the original frame coordinates")
     x0, x1 = (round(x * width) for x in profile.lane_x)
     crop = np.frombuffer(mask, np.uint8).reshape(height, width)[:, x0:x1]
-    rows = np.flatnonzero(
-        np.count_nonzero(crop == 1, axis=1) >= max(12, round((x1 - x0) * 0.15))
-    )
+    min_pixels = max(1, round(12 * pixel_scale), round((x1 - x0) * 0.15))
+    rows = np.flatnonzero(np.count_nonzero(crop == 1, axis=1) >= min_pixels)
     horizon = height * profile.horizon_y
-    rows = rows[rows > horizon + 2]
-    if not rows.size or np.any(np.diff(rows) > 12):
+    rows = rows[rows > horizon + 2 * pixel_scale]
+    if not rows.size or np.any(np.diff(rows) > max(1, 12 * pixel_scale)):
         issue = (
             Issue(
                 code="stop_line_not_found", detail="no supported stop-line band in lane"
@@ -107,7 +112,7 @@ def road_observations(
         )
     distance_m = max(
         0.0,
-        profile.height_times_focal_m_px / (float(rows[-1]) - horizon)
+        profile.height_times_focal_m_px * pixel_scale / (float(rows[-1]) - horizon)
         - profile.front_offset_m,
     )
     return PerceptionObservations(

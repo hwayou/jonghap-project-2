@@ -64,7 +64,9 @@ def _tidl_options(context: AdapterContext, path: Path) -> dict[str, str]:
 def create_session(context: AdapterContext, path: Path, backend: OnnxBackend) -> Any:
     ort = import_module("onnxruntime")
     options = ort.SessionOptions()
-    options.intra_op_num_threads = 2
+    options.intra_op_num_threads = (
+        1 if backend == "tidl" and context.model_id in ("traffic", "stopline") else 2
+    )
     options.add_session_config_entry("session.intra_op.allow_spinning", "0")
     if backend == "cpu":
         return ort.InferenceSession(
@@ -107,9 +109,10 @@ def load_bundle(
     return create_session(context, path, backend), module, f"{path.stem}-onnx-{backend}"
 
 
-def rgb_image(request: ModelInput) -> Any:
+def rgb_array(request: ModelInput) -> Any:
+    """프레임의 불변 RGB 바이트를 복사 없이 HWC 배열로 참조한다."""
     rgb = request.frame.rgb
     if rgb.encoding != "rgb8":
         raise ValueError(f"expected rgb8, got {rgb.encoding}")
-    image = import_module("PIL.Image")
-    return image.frombytes("RGB", (rgb.width, rgb.height), rgb.data)
+    np = import_module("numpy")
+    return np.frombuffer(rgb.data, dtype=np.uint8).reshape(rgb.height, rgb.width, 3)

@@ -1,6 +1,6 @@
 """신호등 검출 ONNX의 전·후처리를 모델 포트에 연결한다."""
 
-from importlib import import_module
+from typing import Any
 
 from dilemma_zone.adapter_plugins import AdapterContext
 from dilemma_zone.application.ports.model_inference.dto import (
@@ -9,7 +9,7 @@ from dilemma_zone.application.ports.model_inference.dto import (
     TrafficResult,
 )
 
-from ...common.onnx_bundle import OnnxBackend, load_bundle, rgb_image
+from ...common.onnx_bundle import OnnxBackend, load_bundle, rgb_array
 from ._target import SignalTargetTracker
 
 __all__ = ["SignalDetection", "TrafficResult", "TrafficModelAdapter", "build"]
@@ -25,7 +25,6 @@ class TrafficModelAdapter:
         self._session, self._helper, self._version = load_bundle(
             context, "traffic_v2_onnx_utils", backend=backend
         )
-        self._np = import_module("numpy")
         self._tracker = SignalTargetTracker(
             context.signal_target,
             replay_yellow_duration_s=context.replay_approach.yellow_duration_s
@@ -33,9 +32,20 @@ class TrafficModelAdapter:
             else None,
         )
 
+    def _prepare_input(self, model_input: ModelInput) -> tuple[Any, tuple[float, float]]:
+        import cv2
+        import numpy as np
+
+        rgb = rgb_array(model_input)
+        height, width = rgb.shape[:2]
+        crop_h = round(height * self._helper.CROP_XYXY[3] / self._helper.SOURCE_WH[1])
+        input_w, input_h = self._helper.INPUT_WH
+        small = cv2.resize(rgb[:crop_h], (input_w, input_h), interpolation=cv2.INTER_AREA)
+        tensor = np.ascontiguousarray(small[..., ::-1].transpose(2, 0, 1)[None], dtype=np.float32)
+        return tensor, (width / input_w, crop_h / input_h)
+
     def infer(self, model_input: ModelInput) -> TrafficResult:
-        bgr = self._np.asarray(rgb_image(model_input))[..., ::-1]
-        tensor, scale = self._helper.prepare_input(bgr)
+        tensor, scale = self._prepare_input(model_input)
         outputs = self._session.run(list(self._helper.OUTPUT_NAMES), {"images": tensor})
         boxes, scores, labels = self._helper.decode(outputs)
         detections = tuple(

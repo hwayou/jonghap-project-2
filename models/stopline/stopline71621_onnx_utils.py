@@ -1,7 +1,8 @@
 """71621 정지선·횡단보도 모델(960x416, 3클래스)의 배포용 전처리/후처리.
 
-prepare_aihub71621.py 와 같은 규칙:
-  1920x1080 RGB -> crop x320~1600, y536~1080 -> 0.75배 bilinear(960x408)
+학습 기준 함수(preprocess)는 PIL 양선형, 앱의 CPU·TIDL 어댑터는 OpenCV INTER_AREA로 축소한다.
+두 경로의 크롭·패딩·정규화 규칙:
+  1920x1080 RGB -> crop x320~1600, y536~1080 -> 0.75배 축소(960x408)
   -> 960x416 캔버스 왼쪽 위에 붙임, 아래 8px 는 RGB(128,128,128) 패딩
   -> RGB/255 -> ImageNet mean/std -> NCHW float32
 출력 logits [1,3,416,960]: 0 배경 / 1 정지선 / 2 횡단보도.
@@ -52,7 +53,11 @@ def class_mask(logits):
     """logits -> 패딩을 뺀 입력 좌표 클래스 마스크 [408,960] uint8."""
     if logits.shape != (1, NUM_CLASSES, INPUT_WH[1], INPUT_WH[0]) or not np.isfinite(logits).all():
         raise ValueError(f'Expected finite [1,{NUM_CLASSES},{INPUT_WH[1]},{INPUT_WH[0]}] logits')
-    return logits[0, :, :CONTENT_WH[1], :CONTENT_WH[0]].argmax(axis=0).astype(np.uint8)
+    background, stop_line, crosswalk = logits[0, :, :CONTENT_WH[1], :CONTENT_WH[0]]
+    # 동점이면 argmax와 같이 먼저 나온 클래스 번호를 유지한다.
+    classes = (stop_line > background).astype(np.uint8)
+    np.copyto(classes, np.uint8(2), where=crosswalk > np.maximum(background, stop_line))
+    return classes
 
 
 def to_original(mask):

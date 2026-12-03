@@ -8,7 +8,8 @@
 /.venv/
 __pycache__/
 *.egg-info/
-/output/evidence/
+/output/
+/fixtures/video/sample01_1440x810_15fps.mp4
 
 # Local editor and agent state
 .idea/
