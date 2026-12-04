@@ -64,7 +64,7 @@ def _tidl_options(context: AdapterContext, path: Path) -> dict[str, str]:
 def create_session(context: AdapterContext, path: Path, backend: OnnxBackend) -> Any:
     ort = import_module("onnxruntime")
     options = ort.SessionOptions()
-    options.intra_op_num_threads = 2
+    options.intra_op_num_threads = 1
     options.add_session_config_entry("session.intra_op.allow_spinning", "0")
     if backend == "cpu":
         return ort.InferenceSession(

@@ -9,7 +9,7 @@ from dilemma_zone.application.ports.model_inference.dto import (
     TrafficResult,
 )
 
-from ...common.onnx_bundle import OnnxBackend, load_bundle, rgb_image
+from ...common.onnx_bundle import OnnxBackend, load_bundle
 from ._target import SignalTargetTracker
 
 __all__ = ["SignalDetection", "TrafficResult", "TrafficModelAdapter", "build"]
@@ -34,8 +34,48 @@ class TrafficModelAdapter:
         )
 
     def infer(self, model_input: ModelInput) -> TrafficResult:
-        bgr = self._np.asarray(rgb_image(model_input))[..., ::-1]
-        tensor, scale = self._helper.prepare_input(bgr)
+        import cv2
+
+        np = self._np
+        h = self._helper
+        rgb = model_input.frame.rgb
+
+        if rgb.encoding != "rgb8":
+            raise ValueError("Expected rgb8")
+
+        frame = np.frombuffer(
+            rgb.data, dtype=np.uint8
+        ).reshape(rgb.height, rgb.width, 3)
+
+        crop_h = int(round(
+            rgb.height * h.CROP_XYXY[3]
+            / h.SOURCE_WH[1]
+        ))
+
+        roi = frame[:crop_h, :rgb.width]
+
+        small = cv2.resize(
+            roi, h.INPUT_WH,
+            interpolation=cv2.INTER_AREA
+        )
+
+        tensor = np.ascontiguousarray(
+            small[..., ::-1].transpose(2, 0, 1)[None],
+            dtype=np.float32
+        )
+
+        scale = (
+            rgb.width / h.INPUT_WH[0],
+            crop_h / h.INPUT_WH[1]
+        )
+
+        if not getattr(self, "_preprocess_verified", False):
+            ref, ref_scale = h.prepare_input(
+                frame[..., ::-1], backend="cv2"
+            )
+            np.testing.assert_array_equal(tensor, ref)
+            assert scale == ref_scale
+            self._preprocess_verified = True
         outputs = self._session.run(list(self._helper.OUTPUT_NAMES), {"images": tensor})
         boxes, scores, labels = self._helper.decode(outputs)
         detections = tuple(
@@ -49,7 +89,7 @@ class TrafficModelAdapter:
             )
         )
         meta = model_input.frame.meta
-        return TrafficResult(
+        result = TrafficResult(
             model_id=self._model_id,
             model_version=self._version,
             input_sequence=model_input.sequence,
@@ -58,6 +98,7 @@ class TrafficModelAdapter:
             observations=self._tracker.observe(model_input, detections),
             detections=detections,
         )
+        return result
 
 
 build = TrafficModelAdapter
