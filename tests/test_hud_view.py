@@ -32,6 +32,7 @@ from dilemma_zone.application.ports.common.dto import (
 )
 from dilemma_zone.application.ports.model_inference.dto import PerceptionObservations
 from dilemma_zone.application.ports.speed.dto import CenterFrameSpeed
+from dilemma_zone.application.state_store import DrivingStateStore
 from dilemma_zone.bootstrap import build_application
 from dilemma_zone.domain.values import Judgement, NotificationIntent
 from dilemma_zone.settings import ViewMode, ViewSettings, read_settings
@@ -205,6 +206,51 @@ class HudComponentsTests(unittest.TestCase):
         clean = draw_hud(stale, panel)
         self.assertFalse(np.any(clean[200, 10]))
         self.assertFalse(np.any(clean[450, 300]))
+
+    def test_late_batch_holds_each_overlay_until_its_next_result(self) -> None:
+        from dilemma_zone.adapters.outbound.view import hud
+
+        store = DrivingStateStore(self.state.session_id)
+        old = self.frame
+        store.publish_frame(old)
+        at = self.clock.now()
+        self.clock.advance(100_000_000)
+        now = self.clock.now()
+        current = replace(old, meta=replace(
+            old.meta, record_id="frame-2", source_at=now, aligned_at=now, received_at=now
+        ))
+        store.publish_frame(current)
+        observations = PerceptionObservations()
+        signal = TrafficResult(
+            model_id="traffic", model_version="v1", input_sequence=1, frame_id=old.meta.record_id,
+            input_at=at, observations=observations,
+            detections=(SignalDetection(label="red", score=0.9, box_xyxy=(0.25, 1.25, 1, 1.75)),),
+        )
+        mask = StopLineResult(
+            model_id="stopline", model_version="v1", input_sequence=1, frame_id=old.meta.record_id,
+            input_at=at, observations=observations, width=2, height=2, mask=bytes([1, 0, 0, 0]),
+        )
+        store.publish_perception(observations, (signal, mask), 1, (), input_frame=old)
+        panel = hud.StatusPanel.read(store.snapshot(), now, self.validator)
+        with patch.object(hud, "label", wraps=hud.label) as labels:
+            image = hud.draw_hud(store.snapshot(), panel)
+        self.assertIn("HELD   Traffic 100 ms  /  Stop line 100 ms", [c.args[1] for c in labels.call_args_list])
+        self.assertEqual(tuple(image[450, 300]), hud.RED)
+        self.assertTrue(image[200, 10].any())
+        self.assertEqual(store.snapshot().frame_results, ())
+        empty = replace(signal, input_sequence=2, frame_id=current.meta.record_id, input_at=now, detections=())
+        failure = Issue(code="model_failed", detail="stopline")
+        store.publish_perception(observations, (empty,), 2, (failure,), input_frame=current)
+        state = store.snapshot()
+        self.assertEqual(state.perception.results, (empty,))
+        with patch.object(hud, "label", wraps=hud.label) as labels:
+            image = hud.draw_hud(state, panel)
+        self.assertIn("HELD   Stop line 100 ms", [c.args[1] for c in labels.call_args_list])
+        self.assertFalse(image[450, 300].any())
+        self.assertTrue(image[200, 10].any())
+        changed = replace(current, meta=replace(current.meta, calibration_id="other-camera"))
+        image = hud.draw_hud(store.publish_frame(changed), panel)
+        self.assertFalse(image[200, 10].any())
 
     def test_hud_shows_hmm_color_only_on_selected_box_and_preserves_raw_detections(self) -> None:
         from dilemma_zone.adapters.outbound.view import hud

@@ -15,6 +15,7 @@ from dilemma_zone.application.ports.common.dto import (
     DrivingObservations,
     Issue,
     Observation,
+    ObservationMeta,
     TimePoint,
 )
 from dilemma_zone.application.ports.dilemma_zone_conditions.dto import (
@@ -25,6 +26,8 @@ from dilemma_zone.application.ports.imu.dto import ImuSample
 from dilemma_zone.application.ports.model_inference.dto import (
     ModelResult,
     PerceptionObservations,
+    StopLineResult,
+    TrafficResult,
 )
 from dilemma_zone.domain.values import Judgement, NotificationIntent
 
@@ -36,11 +39,38 @@ class HardwareState:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class FrameOverlay:
+    result: TrafficResult | StopLineResult
+    source: ObservationMeta
+    size: tuple[int, int]
+
+    def age_on(self, frame: CameraFrame) -> int | None:
+        """표시 프레임과 이 결과의 촬영 시차(ns). 좌표계나 시간축이 다르면 생략한다."""
+        current, source = frame.meta, self.source
+        at = current.aligned_at or current.source_at
+        if (
+            self.size != (frame.rgb.width, frame.rgb.height)
+            or current.session_id != source.session_id
+            or current.provider_id != source.provider_id
+            or current.origin != source.origin
+            or current.configuration_id != source.configuration_id
+            or current.calibration_id != source.calibration_id
+            or current.source_at.clock_id != source.source_at.clock_id
+            or current.source_at.ns < source.source_at.ns
+            or at.clock_id != self.result.input_at.clock_id
+            or at.ns < self.result.input_at.ns
+        ):
+            return None
+        return current.source_at.ns - source.source_at.ns
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class PerceptionState:
     observations: PerceptionObservations = field(default_factory=PerceptionObservations)
     results: tuple[ModelResult, ...] = ()
     input_sequence: int = 0
     issues: tuple[Issue, ...] = ()
+    overlays: tuple[FrameOverlay, ...] = ()
 
 
 type ScopeExit = Literal["non_yellow", "yellow_ended", "at_stop_line"]

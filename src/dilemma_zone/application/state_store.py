@@ -14,11 +14,14 @@ from dilemma_zone.application.ports.evidence.port import EvidencePort
 from dilemma_zone.application.ports.model_inference.dto import (
     ModelResult,
     PerceptionObservations,
+    StopLineResult,
+    TrafficResult,
 )
 
 from .driving_state import (
     DilemmaZoneDecision,
     DrivingState,
+    FrameOverlay,
     HardwareState,
     PerceptionState,
 )
@@ -112,12 +115,28 @@ class DrivingStateStore:
         results: tuple[ModelResult, ...],
         input_sequence: int,
         issues: tuple[Issue, ...],
+        *,
+        input_frame: CameraFrame | None = None,
     ) -> bool:
         """더 큰 입력 순번의 추론 결과만 저장한다. 저장하면 True, 같은 순번이나 이전 순번이면 False를 반환한다."""
         with self._lock:
             s = self._state
             if input_sequence <= s.perception.input_sequence:
                 return False
+            overlays: dict[str, FrameOverlay] = {}
+            if input_frame is not None:
+                overlays = {
+                    o.result.model_id: o
+                    for o in s.perception.overlays
+                    if o.age_on(input_frame) is not None
+                }
+                for result in results:
+                    if isinstance(result, (TrafficResult, StopLineResult)):
+                        overlays[result.model_id] = FrameOverlay(
+                            result=result,
+                            source=input_frame.meta,
+                            size=(input_frame.rgb.width, input_frame.rgb.height),
+                        )
             self._publish(
                 replace(
                     s,
@@ -126,6 +145,7 @@ class DrivingStateStore:
                         results=results,
                         input_sequence=input_sequence,
                         issues=issues,
+                        overlays=tuple(overlays.values()),
                     ),
                 )
             )

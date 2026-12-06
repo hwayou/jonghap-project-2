@@ -9,6 +9,7 @@ from dilemma_zone.application.driving_state import DrivingState
 from dilemma_zone.application.observation_validation import ObservationValidator
 from dilemma_zone.application.ports.common.dto import TimePoint
 from dilemma_zone.application.ports.model_inference.dto import (
+    ModelResult,
     SignalDetection,
     StopLineResult,
     TrafficResult,
@@ -403,10 +404,27 @@ def draw_hud(state: DrivingState, status: StatusPanel, region_models: RegionMode
     image = cv2.cvtColor(
         cv2.resize(source, SIZE, interpolation=cv2.INTER_LINEAR), cv2.COLOR_RGB2BGR
     )
+    at = frame.meta.aligned_at or frame.meta.source_at
+    held: list[str] = []
+    if state.perception.overlays:
+        visible: list[ModelResult] = []
+        for overlay in state.perception.overlays:
+            age_ns = overlay.age_on(frame)
+            if age_ns is None:
+                continue
+            visible.append(overlay.result)
+            if (
+                overlay.result.frame_id != frame.meta.record_id
+                or overlay.result.input_at != at
+                or age_ns > 0
+            ):
+                name = "Traffic" if isinstance(overlay.result, TrafficResult) else "Stop line"
+                held.append(f"{name} {age_ns / 1e6:.0f} ms")
+    else:
+        # 출처 메타데이터가 없는 결과는 해당 프레임에만 표시한다.
+        visible = [r for r in state.frame_results if r.input_at == at]
     detections: list[SignalDetection] = []
-    for result in state.frame_results:
-        if result.input_at != (frame.meta.aligned_at or frame.meta.source_at):
-            continue
+    for result in visible:
         if isinstance(result, TrafficResult):
             signal = result.observations.signal
             for index, detection in enumerate(result.detections):
@@ -424,5 +442,10 @@ def draw_hud(state: DrivingState, status: StatusPanel, region_models: RegionMode
             draw_road_markings(image, result)
     draw_input_regions(image, region_models, rgb.width, rgb.height)
     draw_signals(image, detections, rgb.width, rgb.height)
+    if held:
+        text = "HELD   " + "  /  ".join(held)
+        xy = (14, SIZE[1] - 30)
+        label(image, text, xy, 0.55, INK, 4)
+        label(image, text, xy, 0.55, AMBER, 1)
     status.draw(image)
     return image

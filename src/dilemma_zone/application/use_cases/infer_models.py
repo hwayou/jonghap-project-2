@@ -156,6 +156,7 @@ class InferModelsService(InferModelsPort):
             tuple(results),
             model_input.sequence,
             tuple(issues),
+            input_frame=model_input.frame,
         )
         if not committed:
             issues.append(
