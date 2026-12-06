@@ -55,7 +55,7 @@ def _arrival(
             if meta.source_at.clock_id == speed.meta.source_at.clock_id:
                 deltas.append(meta.source_at.ns - speed.meta.source_at.ns)
             for delta in deltas:
-                skew = check_speed_skew(delta, speed, profile.max_skew_ns)
+                skew = check_speed_skew(delta, speed, profile.max_skew_ns, profile.max_speed_skew_ns)
                 if skew.exceeded:
                     issue = Issue(
                         code="arrival_time_skew",

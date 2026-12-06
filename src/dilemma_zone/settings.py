@@ -104,6 +104,7 @@ class ReplayApproach:
     front_offset_m: float = 1.3
     yellow_duration_s: float = 3.0
     max_skew_ns: int
+    max_speed_skew_ns: int | None = None
 
     def __post_init__(self) -> None:
         left, right = self.lane_x
@@ -220,6 +221,9 @@ def read_settings(path: Path | None = None) -> Settings:
     buffer = _section(data, "buffer")
     validation = _section(data, "validation")
     max_skew_ns = _integer(validation, "max_skew_ns")
+    max_speed_skew_ns = (
+        _integer(validation, "max_speed_skew_ns") if "max_speed_skew_ns" in validation else None
+    )
     profile = _section(data, "replay_approach") if "replay_approach" in data else {}
     # 이전 설정의 신호 선택 값도 새 공통 설정으로 읽는다.
     target = dict(profile)
@@ -248,6 +252,7 @@ def read_settings(path: Path | None = None) -> Settings:
             profile, "yellow_duration_s", default_replay.yellow_duration_s
         ),
         max_skew_ns=max_skew_ns,
+        max_speed_skew_ns=max_speed_skew_ns,
     )
     parameters = _section(data, "parameters")
     if "deceleration_policy" in data or "deceleration_mps2" in parameters:
@@ -317,6 +322,7 @@ def read_settings(path: Path | None = None) -> Settings:
         validation=ValidationPolicy(
             max_age_ns=_integer(validation, "max_age_ns"),
             max_skew_ns=max_skew_ns,
+            max_speed_skew_ns=max_speed_skew_ns,
             recovery_window_ns=_integer(validation, "recovery_window_ns"),
             require_arrival_time=_boolean(validation, "require_arrival_time"),
             require_acceleration=_boolean(validation, "require_acceleration"),

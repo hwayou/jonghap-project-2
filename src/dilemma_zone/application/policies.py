@@ -45,12 +45,13 @@ class ValidationPolicy:
     recovery_window_ns: int
     require_arrival_time: bool
     require_acceleration: bool
+    max_speed_skew_ns: int | None = None
 
     def __post_init__(self) -> None:
-        if any(
-            type(v) is not int or v < 0
-            for v in (self.max_age_ns, self.max_skew_ns, self.recovery_window_ns)
-        ):
+        intervals: tuple[int, ...] = (self.max_age_ns, self.max_skew_ns, self.recovery_window_ns)
+        if self.max_speed_skew_ns is not None:
+            intervals += (self.max_speed_skew_ns,)
+        if any(type(v) is not int or v < 0 for v in intervals):
             raise ValueError("validation intervals must be nonnegative integer ns")
 
 

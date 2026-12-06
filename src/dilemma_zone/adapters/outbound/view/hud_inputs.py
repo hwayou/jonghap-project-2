@@ -222,7 +222,7 @@ def input_rows(
         frozen.skew
         if frozen
         else check_input_skew(
-            times, obs.speed if speed_times else None, policy.max_skew_ns
+            times, obs.speed if speed_times else None, policy.max_skew_ns, policy.max_speed_skew_ns
         )
     )
     rows.append(

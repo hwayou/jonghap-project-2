@@ -640,6 +640,35 @@ class ApplicationTests(unittest.TestCase):
         self.assertIs(self.store.snapshot().speed, speed)
         self.assertEqual(present(diag.observations.speed).meta.source_at, at)
 
+    def test_speed_specific_skew_limit_includes_boundary_and_preserves_other_inputs(self):
+        self.decider.validation = replace(self.validation, max_speed_skew_ns=2_000_000_000)
+        self.clock.advance(3_000_000_000)
+        for lag, expected in (
+            (2_000_000_000, Judgement.STOP_ONLY),
+            (2_000_000_001, Judgement.UNDETERMINED),
+        ):
+            self.clock.advance(1)
+            now = self.clock.now()
+            obs = synthetic_observations(now)
+            speed = present(obs.speed)
+            at = replace(now, ns=now.ns - lag)
+            self.sources.current = replace(
+                obs, speed=replace(speed, meta=replace(speed.meta, aligned_at=at, source_at=at))
+            )
+            self.assertEqual(self.decide(), expected)
+            skew = present(present(present(self.store.snapshot().decision).diagnostics).skew)
+            self.assertEqual((skew.ns, skew.limit_ns), (lag, 2_000_000_000))
+        self.clock.advance(1_000_000_000)
+        now = self.clock.now()
+        obs = synthetic_observations(now)
+        signal = present(obs.signal)
+        old = replace(now, ns=now.ns - 500_000_001)
+        self.sources.current = replace(
+            obs, signal=replace(signal, meta=replace(signal.meta, source_at=old, aligned_at=old))
+        )
+        self.assertEqual(self.decide(), Judgement.UNDETERMINED)
+        self.assertIn("time_skew", self.codes())
+
     def test_model_input_time_is_checked_even_when_result_observations_are_fresh(
         self,
     ) -> None:
@@ -816,6 +845,32 @@ class ApplicationTests(unittest.TestCase):
         self.clock.advance(self.validation.recovery_window_ns)
         self.sources.current = original
         self.assertEqual(self.decide(), Judgement.STOP_ONLY)
+
+    def test_recovery_window_uses_playhead_only_for_recorded_video(self):
+        original = self.sources.current
+        reference = self.camera.read_frames()[0]
+
+        def decide_at(video_ns):
+            self.collect()
+            meta = replace(reference.meta, origin="replay",
+                           source_at=TimePoint(clock_id="video:sample", ns=video_ns),
+                           aligned_at=self.clock.now(), received_at=self.clock.now())
+            self.store.publish_frame(replace(reference, meta=meta))
+            return present(self.decider.decide().decision)
+
+        self.sources.current = replace(original, motion=replace(original.motion, distance=None))
+        self.assertEqual(decide_at(0).judgement, Judgement.UNDETERMINED)
+        self.clock.advance(self.validation.recovery_window_ns + 100_000_000)
+        self.sources.current = original
+        recovered = decide_at(800_000_000)
+        self.assertEqual(recovered.judgement, Judgement.STOP_ONLY)
+        self.assertEqual(recovered.decided_at, self.clock.now())
+        self.sources.current = replace(original, motion=replace(original.motion, distance=None))
+        self.assertEqual(decide_at(900_000_000).judgement, Judgement.UNDETERMINED)
+        self.sources.current = original
+        self.assertEqual(decide_at(900_000_001 + self.validation.recovery_window_ns).judgement,
+                         Judgement.UNDETERMINED)
+        self.assertIn("recovery_window_exceeded", self.codes())
 
     def test_recovery_beyond_injected_window_stays_undetermined(self) -> None:
         original = self.sources.current

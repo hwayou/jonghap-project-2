@@ -41,9 +41,11 @@ def matches_signal(context: DrivingContext, signal: SignalState | SignalTiming) 
 
 
 def check_speed_skew(
-    delta_ns: int, speed: Observation[float], max_skew_ns: int
+    delta_ns: int, speed: Observation[float], max_skew_ns: int, max_speed_skew_ns: int | None = None
 ) -> SkewCheck:
     """속도가 상대 관측보다 과거일 때만 중심 프레임 모델의 고유 지연을 허용한다."""
+    if max_speed_skew_ns is not None:
+        return SkewCheck(abs(delta_ns), max_speed_skew_ns)
     allowance = (
         speed.lookahead_ns
         if delta_ns > 0 and isinstance(speed, CenterFrameSpeed)
@@ -53,7 +55,8 @@ def check_speed_skew(
 
 
 def check_input_skew(
-    times: list[TimePoint], speed: Observation[float] | None, max_skew_ns: int
+    times: list[TimePoint], speed: Observation[float] | None, max_skew_ns: int,
+    max_speed_skew_ns: int | None = None,
 ) -> SkewCheck | None:
     """검증을 통과한 시각들만 비교한다. 속도 외 입력끼리의 시차 위반은 항상 보존한다."""
     if not times:
@@ -64,6 +67,11 @@ def check_input_skew(
     if speed is None:
         return ordinary if len(times) >= 2 else None
     speed_ns = (speed.meta.aligned_at or speed.meta.source_at).ns
+    if max_speed_skew_ns is not None:
+        if ordinary.exceeded:
+            return ordinary
+        delta = max(abs(speed_ns - first), abs(last - speed_ns))
+        return check_speed_skew(delta, speed, max_skew_ns, max_speed_skew_ns)
     if speed_ns < first:
         speed_skew = check_speed_skew(last - speed_ns, speed, max_skew_ns)
         if ordinary.exceeded and speed_skew.limit_ns > max_skew_ns:

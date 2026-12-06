@@ -110,12 +110,17 @@ class DilemmaZoneDecisionService(DecideDilemmaZonePort):
             state = self.store.snapshot()
             now = self.clock.now()
 
-            decision = self._make_decision(state, now)
-            committed = self._publish_decision(decision)
+            # 녹화 재생의 복구 기한은 현재 재생 위치에 둔다. 판정 게시 시각은 앱 시계다.
+            frame = state.latest_frame
+            recovery_at = (
+                frame.meta.source_at if frame is not None and frame.meta.origin == "replay" else now
+            )
+            decision = self._apply_recovery_policy(self._make_decision(state, now), recovery_at)
+            committed = self._publish_decision(decision, recovery_at)
             self._record_decision(decision, committed)
             return self.store.snapshot()
 
-    def _publish_decision(self, decision: DilemmaZoneDecision) -> bool:
+    def _publish_decision(self, decision: DilemmaZoneDecision, recovery_at: TimePoint) -> bool:
         """판정 결과를 반영하고 성공한 경우 판단불가 시작 시점을 갱신한다."""
         committed = self.store.publish_decision(decision)
         if committed:
@@ -123,7 +128,7 @@ class DilemmaZoneDecisionService(DecideDilemmaZonePort):
             key = (decision.context, decision.yellow_event_id)
             if decision.judgement == Judgement.UNDETERMINED:
                 if previous_failure is None or key != previous_failure[:2]:
-                    self._failure_since = (*key, decision.decided_at)
+                    self._failure_since = (*key, recovery_at)
             else:
                 self._failure_since = None
         return committed
@@ -161,7 +166,7 @@ class DilemmaZoneDecisionService(DecideDilemmaZonePort):
             and key == previous_failure[:2]
             and (
                 previous_failure[2].clock_id != now.clock_id
-                or now.ns - previous_failure[2].ns > self.validation.recovery_window_ns
+                or not 0 <= now.ns - previous_failure[2].ns <= self.validation.recovery_window_ns
             )
         ):
             return replace(
@@ -198,7 +203,7 @@ class DilemmaZoneDecisionService(DecideDilemmaZonePort):
             *,
             scope_exit: ScopeExit | None = None,
         ) -> DilemmaZoneDecision:
-            decision = DilemmaZoneDecision(
+            return DilemmaZoneDecision(
                 observation_version=state.observation_version,
                 context=context,
                 yellow_event_id=event_id,
@@ -221,7 +226,6 @@ class DilemmaZoneDecisionService(DecideDilemmaZonePort):
                     scope_exit=scope_exit,
                 ),
             )
-            return self._apply_recovery_policy(decision, now)
 
         if issues or signal is None or context is None:
             return finish(Judgement.UNDETERMINED)
@@ -407,6 +411,7 @@ class DilemmaZoneDecisionService(DecideDilemmaZonePort):
             times,
             observations.speed if speed is not None else None,
             self.validation.max_skew_ns,
+            self.validation.max_speed_skew_ns,
         )
         times.extend(
             speed_times

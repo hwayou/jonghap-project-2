@@ -95,7 +95,8 @@ def build_adapters(
     replay_approach = None
     if file_input:
         replay_approach = settings.replay_approach or ReplayApproach(
-            max_skew_ns=settings.validation.max_skew_ns
+            max_skew_ns=settings.validation.max_skew_ns,
+            max_speed_skew_ns=settings.validation.max_speed_skew_ns,
         )
     clock: ClockPort = _ConfiguredStartClock(settings.clock)
 
