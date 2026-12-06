@@ -147,9 +147,6 @@ def compile_bundle(source, destination, videos):
         "advanced_options:add_data_convert_ops": 3,
         "advanced_options:calibration_frames": len(samples),
         "advanced_options:calibration_iterations": 5,
-        "deny_list:layer_name": ",".join(
-            n.name for n in model.graph.node if n.name != POINTWISE
-        ),
     }
     session_options = ort.SessionOptions()
     session_options.intra_op_num_threads = 2

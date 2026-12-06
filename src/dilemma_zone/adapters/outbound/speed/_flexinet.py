@@ -1,7 +1,9 @@
 """FlexiNet nuImages L1으로 2 Hz 영상 구간의 중심 시각 속력을 추정한다."""
 
+from collections.abc import Callable
 from dataclasses import replace
 from importlib import import_module
+from pathlib import Path
 from typing import Any
 
 from dilemma_zone.adapter_plugins import AdapterContext
@@ -33,15 +35,18 @@ class FlexiNetSpeed:
         if backend == "tidl":
             self._provider += "-tidl"
         self._session = create_session(context, path, backend)
-        (model_input,) = self._session.get_inputs()
-        if list(model_input.shape[1:]) != [13, 1, 64, 64]:
-            raise ValueError("expected FlexiNet input [batch, 13, 1, 64, 64]")
-        self._input_name = model_input.name
+        self._predict = self._predictor(self._session, path)
         self._image = import_module("PIL.Image")
         self._np = import_module("numpy")
         helper_path = path.parent.parent / "nuimages_l1_onnx_utils.py"
         self._helper = load_model_helper(helper_path) if helper_path.is_file() else None
         self._samples: dict[ObservationMeta, Any] = {}
+
+    def _predictor(self, session: Any, path: Path) -> Callable[[Any], Any]:
+        (model_input,) = session.get_inputs()
+        if list(model_input.shape[1:]) != [13, 1, 64, 64]:
+            raise ValueError("expected FlexiNet input [batch, 13, 1, 64, 64]")
+        return lambda tensor: session.run(None, {model_input.name: tensor})[0]
 
     def _prepare_sample(self, rgb: RgbImage) -> Any:
         if rgb.encoding != "rgb8":
@@ -70,7 +75,7 @@ class FlexiNetSpeed:
             if self._helper is not None
             else self._np.stack(samples)[None, :, None]
         )
-        (output,) = self._session.run(None, {self._input_name: tensor})
+        output = self._predict(tensor)
         meta = request.reference_frame.meta
         return CenterFrameSpeed(
             value=self._helper.decode(output)
