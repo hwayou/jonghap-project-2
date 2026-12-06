@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from dilemma_zone.application.ports.camera.dto import CameraFrame
-from dilemma_zone.application.ports.common.dto import Observation
+from dilemma_zone.application.ports.common.dto import Observation, ObservationMeta
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -16,6 +16,14 @@ class CenterFrameSpeed(Observation[float]):
         Observation.__post_init__(self)
         if type(self.lookahead_ns) is not int or self.lookahead_ns < 0:
             raise ValueError("speed lookahead must be nonnegative integer nanoseconds")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FilteredSpeed(Observation[float]):
+    """현재 프레임의 추정 속도, 마지막 영상 기준점과 속도 분산 (m/s)²."""
+
+    visual_anchor: ObservationMeta
+    variance_m2_s2: float
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
