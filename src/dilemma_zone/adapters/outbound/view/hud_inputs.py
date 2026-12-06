@@ -115,6 +115,9 @@ def input_rows(
     start = raw_signal.yellow_started_at if raw_signal else None
     age_ns = yellow_elapsed_ns(obs.signal, now)
     event_age = f"{age_ns / 1e9:.1f}s" if age_ns is not None else ""
+    if age_ns is not None and raw_signal and raw_signal.yellow_start_uncertainty_ns:
+        oldest = age_ns + raw_signal.yellow_start_uncertainty_ns
+        event_age = f"{age_ns / 1e9:.1f}-{oldest / 1e9:.1f}s"
     if signal and signal.color in (SignalColor.GREEN, SignalColor.RED):
         start_status = "N/A"
     elif status != "OK":

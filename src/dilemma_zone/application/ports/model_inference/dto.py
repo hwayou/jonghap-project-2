@@ -79,11 +79,25 @@ class SignalDetection:
     box_xyxy: tuple[float, float, float, float]
 
 
+LIGHT_ABSENCE_NS = 1_000_000_000
+
+
+@dataclass(frozen=True, slots=True)
+class LightTracks:
+    """현재 검출된 트랙과 재검출을 기다리는 트랙까지 포함한 집합."""
+
+    at: TimePoint
+    visible: frozenset[int]
+    active: frozenset[int]
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TrafficResult(ModelResult):
     """판정용 관측과 영상 위에 표시할 신호 후보를 함께 전달한다."""
 
     detections: tuple[SignalDetection, ...]
+    target_index: int | None = None
+    light_tracks: LightTracks | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -99,7 +113,12 @@ class StopLineResult(ModelResult):
 
     def __post_init__(self) -> None:
         ModelResult.__post_init__(self)
-        if any(type(value) is not int or value <= 0 for value in (self.width, self.height)):
+        if any(
+            type(value) is not int or value <= 0 for value in (self.width, self.height)
+        ):
             raise ValueError("mask dimensions must be positive integers")
-        if not isinstance(self.mask, bytes) or len(self.mask) != self.width * self.height:
+        if (
+            not isinstance(self.mask, bytes)
+            or len(self.mask) != self.width * self.height
+        ):
             raise ValueError("stop-line mask requires one byte per pixel")

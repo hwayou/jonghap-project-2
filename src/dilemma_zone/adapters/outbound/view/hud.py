@@ -1,6 +1,6 @@
 """시연 HUD의 색상·배치·합성 규칙으로 주행상태 스냅샷을 그린다."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib import import_module
 from textwrap import wrap
 from typing import Any
@@ -408,7 +408,15 @@ def draw_hud(state: DrivingState, status: StatusPanel, region_models: RegionMode
         if result.input_at != (frame.meta.aligned_at or frame.meta.source_at):
             continue
         if isinstance(result, TrafficResult):
-            detections.extend(result.detections)
+            signal = result.observations.signal
+            for index, detection in enumerate(result.detections):
+                if index == result.target_index and signal is not None:
+                    if signal.value is None or signal.meta.confidence is None:
+                        continue
+                    detection = replace(
+                        detection, label=signal.value.color.value, score=signal.meta.confidence
+                    )
+                detections.append(detection)
         elif isinstance(result, StopLineResult) and (result.width, result.height) == (
             rgb.width,
             rgb.height,

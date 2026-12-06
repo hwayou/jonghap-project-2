@@ -436,7 +436,7 @@ class DilemmaZoneDecisionService(DecideDilemmaZonePort):
                 )
             )
             return None, None, skew
-        yellow_ends_at_ns = now.ns + int(duration_ns) - yellow_age
+        yellow_ends_at_ns = now.ns + int(duration_ns) - yellow_age - signal.yellow_start_uncertainty_ns
         if yellow_ends_at_ns <= now.ns or distance == 0:
             return None, yellow_ends_at_ns, skew
         try:

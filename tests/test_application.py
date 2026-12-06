@@ -18,6 +18,7 @@ from simulation_fixtures import (
 
 from dilemma_zone.adapters.inbound.runtime.driving import DrivingRuntime
 from dilemma_zone.adapters.outbound.deceleration.fixed import FixedDecelerationAdapter
+from dilemma_zone.adapters.outbound.model_inference.traffic._target import SignalTargetTracker
 from dilemma_zone.application.driving_state import DrivingState
 from dilemma_zone.application.inference_input_buffer import InferenceInputBuffer
 from dilemma_zone.application.policies import (
@@ -29,6 +30,7 @@ from dilemma_zone.application.ports.camera.dto import CameraFrame
 from dilemma_zone.application.ports.common.dto import (
     DrivingObservations,
     Issue,
+    MotionObservations,
     Movement,
     Observation,
     SignalColor,
@@ -40,7 +42,7 @@ from dilemma_zone.application.ports.dilemma_zone_conditions.dto import (
     DilemmaZoneResult,
 )
 from dilemma_zone.application.ports.imu.dto import ImuSample
-from dilemma_zone.application.ports.model_inference.dto import ModelInput
+from dilemma_zone.application.ports.model_inference.dto import ModelInput, SignalDetection
 from dilemma_zone.application.ports.speed.dto import CenterFrameSpeed
 from dilemma_zone.application.state_store import DrivingStateStore
 from dilemma_zone.application.use_cases.collect_hardware import CollectHardwareService
@@ -60,6 +62,7 @@ from dilemma_zone.domain.values import (
     NotificationIntent,
     classify_conditions,
 )
+from dilemma_zone.settings import SignalTargetSettings
 
 
 def present[T](value: T | None) -> T:
@@ -188,6 +191,33 @@ class ApplicationTests(unittest.TestCase):
 
     def codes(self) -> set[str]:
         return {issue.code for issue in present(self.store.snapshot().decision).issues}
+
+    def test_hmm_preserves_yellow_decision_and_original_deadline_through_noise(self) -> None:
+        tracker = SignalTargetTracker(SignalTargetSettings(), replay_yellow_duration_s=3)
+        self.camera.captured_at = self.clock.now
+        decisions = []
+        colors = ("green", "green", "yellow", "yellow", "yellow", "green", "yellow", "red", "red")
+        for n, color in enumerate(colors, 1):
+            self.clock.advance(100_000_000)
+            frame = self.camera.read_frames()[0]
+            meta = replace(frame.meta, origin="replay")
+            request = ModelInput(sequence=n, frame=replace(frame, meta=meta), imu_samples=())
+            observed = tracker.observe(request, (
+                SignalDetection(label=color, score=0.9, box_xyxy=(0.8, 0.65, 1.2, 0.85)),
+            ))
+            context = present(present(observed.direction).value)
+            line = replace(meta, target_id=context.stop_line_id)
+            motion = MotionObservations(distance=Observation(value=30., meta=line),
+                                        arrival_time=Observation(value=2., meta=line))
+            self.store.publish_speed(Observation(value=10., meta=meta))
+            self.store.publish_perception(replace(observed, motion=motion), (), n, ())
+            decisions.append(present(self.decider.decide().decision))
+        for i, decision in enumerate(decisions[3:7]):
+            self.assertEqual(decision.judgement, Judgement.STOP_ONLY)
+            self.assertEqual(decision.yellow_event_id, "S1:frame-3")
+            self.assertAlmostEqual(present(decision.request).yellow_remaining_s, 2.9 - i * 0.1)
+        self.assertEqual(decisions[-1].judgement, Judgement.OUT_OF_SCOPE)
+        self.assertIsNone(decisions[-1].yellow_event_id)
 
     def test_deceleration_policy_is_queried_once_and_preserved_in_evidence(
         self,
@@ -862,6 +892,15 @@ class ApplicationTests(unittest.TestCase):
         self.assertIsNone(
             state.current_decision(replace(self.clock.now(), ns=yellow_ends_at_ns))
         )
+
+    def test_uncertain_yellow_start_subtracts_the_unobserved_interval(self) -> None:
+        signal = present(self.sources.current.signal)
+        self.sources.current = replace(self.sources.current, signal=replace(
+            signal, value=replace(present(signal.value), yellow_start_uncertainty_ns=200_000_000)
+        ))
+        self.decide()
+        request = present(present(self.store.snapshot().decision).request)
+        self.assertAlmostEqual(request.yellow_remaining_s, 8.8)
 
     def test_yellow_end_boundary_prevents_condition_calculation(self) -> None:
         timing = present(self.sources.current.timing)

@@ -75,6 +75,12 @@ class SignalState:
     color: SignalColor
     yellow_event_id: str | None = None
     yellow_started_at: TimePoint | None = None
+    # 누락 프레임이 있는 전환에서 첫 황색 관측보다 일찍 시작했을 수 있는 시간 폭.
+    yellow_start_uncertainty_ns: int = 0
+
+    def __post_init__(self) -> None:
+        if type(self.yellow_start_uncertainty_ns) is not int or self.yellow_start_uncertainty_ns < 0:
+            raise ValueError("yellow start uncertainty must be nonnegative integer ns")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

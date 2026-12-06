@@ -66,6 +66,36 @@ def detection(color: str, x: float = 50) -> SignalDetection:
 
 
 class ReplayApproachTests(unittest.TestCase):
+    def test_light_tracks_follow_raw_boxes_across_reordering_color_and_short_absence(
+        self,
+    ):
+        tracker = SignalTargetTracker(TARGET)
+
+        def read(n, *lights):
+            req = request(n)
+            tracker.observe(req, lights)
+            tracks = tracker.light_tracks
+            self.assertEqual(tracks.at, req.frame.meta.source_at)
+            return tracks
+
+        self.assertFalse(read(1, detection("green", 50), detection("red", 80)).visible)
+        initial = read(2, detection("yellow", 79), detection("red", 51)).visible
+        self.assertEqual(len(initial), 2)
+        reordered = read(3, detection("green", 50), detection("green", 80))
+        self.assertEqual(reordered.visible, initial)
+        partial = read(4, detection("red", 50))
+        self.assertEqual(len(partial.visible), 1)
+        self.assertEqual(partial.active, initial)
+        missed = read(5)
+        self.assertFalse(missed.visible)
+        self.assertEqual(missed.active, initial)
+        self.assertEqual(read(12, detection("green", 80)).visible, initial - partial.visible)
+        self.assertFalse(read(13, detection("red", 8)).visible)
+        unrelated = read(14, detection("red", 8))
+        self.assertTrue(unrelated.visible)
+        self.assertTrue(unrelated.visible.isdisjoint(initial))
+        self.assertTrue(read(23, detection("red", 8)).active.isdisjoint(initial))
+
     def test_unique_signal_context_confirmed_event_and_expiry(self) -> None:
         tracker = SignalTargetTracker(
             TARGET, replay_yellow_duration_s=PROFILE.yellow_duration_s
@@ -84,20 +114,21 @@ class ReplayApproachTests(unittest.TestCase):
         self.assertEqual(first.direction.value.signal_id, first.signal.value.signal_id)
         self.assertEqual(first.timing.value.yellow_duration_s, 3)
         self.assertEqual(first.timing.meta.provider_id, "clip-assumption")
-        self.assertEqual(first.signal.meta.confidence, 0.9)
-        second = tracker.observe(request(2), (detection("yellow"),))
+        self.assertAlmostEqual(first.signal.meta.confidence, 1 / 3 + 0.9 * (0.90 - 1 / 3))
+        tracker.observe(request(2), (detection("yellow"),))
+        second = tracker.observe(request(3), (detection("yellow"),))
         assert second.signal and second.signal.value
         yellow = second.signal.value
         self.assertEqual(yellow.yellow_started_at, request(2).frame.meta.source_at)
         self.assertIsNotNone(yellow.yellow_event_id)
         ambiguous = tracker.observe(
-            request(3), (detection("yellow"), detection("green", 51))
+            request(4), (detection("yellow"), detection("green", 51))
         )
         assert ambiguous.signal and ambiguous.direction and ambiguous.direction.value
         self.assertIsNone(ambiguous.direction.value.signal_id)
         self.assertIsNone(ambiguous.signal.value)
         self.assertEqual(ambiguous.signal.issues[0].code, "ambiguous_signal")
-        resumed = tracker.observe(request(4), (detection("yellow"),))
+        resumed = tracker.observe(request(5), (detection("yellow"),))
         assert resumed.signal and resumed.signal.value
         self.assertEqual(resumed.signal.value.yellow_event_id, yellow.yellow_event_id)
         slow = replace(
@@ -109,38 +140,129 @@ class ReplayApproachTests(unittest.TestCase):
         )
         self.assertEqual(
             yellow_elapsed_ns(slow, TimePoint(clock_id="app", ns=20_010_000_000)),
-            210_000_000,
+            310_000_000,
         )
-        pending = tracker.observe(request(5), (detection("red"),))
-        assert pending.signal
-        self.assertEqual(pending.signal.issues[0].code, "pending_signal_transition")
-        confirmed = tracker.observe(request(6), (detection("red"),))
+        pending = tracker.observe(request(6), (detection("red"),))
+        self.assertEqual(pending.signal.value, yellow)
+        tracker.observe(request(7), (detection("red"),))
+        confirmed = tracker.observe(request(8), (detection("red"),))
         assert confirmed.signal and confirmed.signal.value
         self.assertEqual(confirmed.signal.value.color, SignalColor.RED)
         self.assertIsNone(confirmed.signal.value.yellow_event_id)
-        reset = tracker.observe(request(12), (detection("yellow"),))
+        reset = tracker.observe(request(14), (detection("yellow"),))
         assert reset.signal and reset.signal.value
         self.assertNotEqual(reset.signal.value.signal_id, yellow.signal_id)
         self.assertIsNone(reset.signal.value.yellow_started_at)
 
-    def test_skipped_capture_and_unsupported_labels_cannot_start_yellow_event(
+    def test_skipped_capture_bounds_onset_and_unsupported_labels_remain_unknown(
         self,
     ) -> None:
         tracker = SignalTargetTracker(
             TARGET, replay_yellow_duration_s=PROFILE.yellow_duration_s
         )
         tracker.observe(request(1), (detection("green"),))
-        skipped = tracker.observe(request(3, sequence=2), (detection("yellow"),))
+        tracker.observe(request(3, sequence=2), (detection("yellow"),))
+        skipped = tracker.observe(request(4, sequence=3), (detection("yellow"),))
         assert skipped.signal and skipped.signal.value
-        self.assertIsNone(skipped.signal.value.yellow_started_at)
+        self.assertEqual(skipped.signal.value.color, SignalColor.YELLOW)
+        self.assertEqual(skipped.signal.value.yellow_started_at, request(3).frame.meta.source_at)
+        self.assertEqual(skipped.signal.value.yellow_start_uncertainty_ns, 200_000_000)
+        held = tracker.observe(request(5), ())
+        self.assertIs(held.signal, skipped.signal)
+        self.assertIsNone(tracker.target_index)
         for n, detections, code in (
-            (4, (), "signal_not_found"),
-            (5, (detection("green arrow"),), "unsupported_signal"),
+            (6, (detection("green arrow"),), "unsupported_signal"),
+            (7, (), "signal_not_found"),
         ):
             result = tracker.observe(request(n), detections)
             assert result.signal
             self.assertEqual(result.signal.issues[0].code, code)
             self.assertIsNone(result.signal.value)
+
+    def test_reacquires_small_moving_box_without_restarting_the_yellow_clock(self) -> None:
+        tracker = SignalTargetTracker(TARGET, replay_yellow_duration_s=3)
+        box = (43, 37, 57, 43)
+        times = []
+        for n, color in enumerate(("green", "yellow", "yellow", None, None, "yellow"), 1):
+            # 다섯 픽셀 이동하면 높이 6px인 박스의 IoU가 0.2 아래로 떨어진다.
+            xyxy = box if n < 6 else (45, 32, 59, 38)
+            items = (replace(detection(color), box_xyxy=xyxy),) if color else ()
+            obs = tracker.observe(request(n), items)
+            if n >= 3:
+                self.assertEqual(obs.signal.value.yellow_event_id, "S1:frame-2")
+                self.assertEqual(obs.signal.value.yellow_started_at, request(2).frame.meta.source_at)
+                times.append(obs.signal.meta.source_at.ns)
+        self.assertEqual(times, [300_000_000, 300_000_000, 300_000_000, 600_000_000])
+        # 두 후보가 가까우면 선택하지 않고, 유지 기한을 넘긴 뒤에는 처음 본 황색으로 취급한다.
+        ambiguous = tracker.observe(request(7), (
+            replace(detection("yellow"), box_xyxy=box),
+            replace(detection("yellow"), box_xyxy=(44, 37, 58, 43)),
+        ))
+        self.assertEqual(ambiguous.signal.issues[0].code, "ambiguous_signal")
+        self.assertIsNone(tracker.target_index)
+        other = tracker.observe(request(11), (detection("yellow"),))
+        self.assertIsNone(other.signal.value.yellow_started_at)
+        self.assertNotEqual(other.signal.value.signal_id, "S1")
+
+    def test_hmm_filters_outliers_and_accepts_sustained_changes_for_every_color(self) -> None:
+        for initial in ("green", "yellow", "red"):
+            for changed in {"green", "yellow", "red"} - {initial}:
+                with self.subTest(initial=initial, changed=changed):
+                    tracker = SignalTargetTracker(TARGET)
+                    for n in range(1, 6):
+                        tracker.observe(request(n), (detection(initial),))
+                    outlier = replace(detection(changed), score=0.99)
+                    noisy = tracker.observe(request(6), (outlier,))
+                    self.assertEqual(noisy.signal.value.color, initial)
+                    clean = tracker.observe(request(7), (detection(initial),))
+                    self.assertEqual(clean.signal.value.color, initial)
+                    self.assertGreater(clean.signal.meta.confidence, noisy.signal.meta.confidence)
+                    for n in range(8, 12):
+                        changed_obs = tracker.observe(request(n), (detection(changed),))
+                    self.assertEqual(changed_obs.signal.value.color, changed)
+
+    def test_reacquisition_grace_retains_identity_but_does_not_publish_stale_color(self) -> None:
+        for reacquire, expected_event in ((True, "S1:frame-3"), (False, None)):
+            with self.subTest(reacquire=reacquire):
+                tracker = SignalTargetTracker(TARGET, replay_yellow_duration_s=3)
+                tracker.observe(request(1), (detection("green"),))
+                tracker.observe(request(3), (detection("yellow"),))
+                yellow = tracker.observe(request(4), (detection("yellow"),)).signal.value
+                self.assertEqual(yellow.yellow_start_uncertainty_ns, 200_000_000)
+                for n in range(5, 10):
+                    missing = tracker.observe(request(n), ())
+                self.assertIsNone(missing.signal.value)
+                if not reacquire:
+                    for n in range(10, 14):
+                        tracker.observe(request(n), ())
+                resumed = tracker.observe(request(10 if reacquire else 14), (detection("yellow"),))
+                self.assertEqual(resumed.signal.value.yellow_event_id, expected_event)
+                if reacquire:
+                    self.assertEqual(resumed.signal.value.yellow_started_at, yellow.yellow_started_at)
+
+    def test_hmm_uses_score_and_time_between_observations(self) -> None:
+        def changed_probability(gap, score):
+            tracker = SignalTargetTracker(TARGET)
+            tracker.observe(request(1), (detection("green"),))
+            tracker.observe(request(1 + gap), (replace(detection("red"), score=score),))
+            return tracker._filter.posterior[SignalColor.RED]
+
+        self.assertLess(changed_probability(1, 0.4), changed_probability(1, 0.9))
+        self.assertLess(changed_probability(1, 0.9), changed_probability(3, 0.9))
+
+    def test_hmm_settings_from_toml_and_invalid_probabilities(self) -> None:
+        base = Path(__file__).with_name("fixtures").joinpath("simulation.toml").read_text()
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "config.toml"
+            path.write_text(base + "\n[signal_target]\nhmm_memory_s=1.2\n"
+                            "hmm_observation_accuracy=0.85\nhmm_switch_probability=0.76\n")
+            settings = read_settings(path).signal_target
+            self.assertEqual((settings.hmm_memory_s, settings.hmm_observation_accuracy,
+                              settings.hmm_switch_probability), (1.2, 0.85, 0.76))
+            for key, value in (("hmm_memory_s", 0), ("hmm_observation_accuracy", 1),
+                               ("hmm_switch_probability", 0.5)):
+                with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
+                    replace(settings, **{key: value})
 
     @unittest.skipUnless(find_spec("numpy"), "requires CPU model dependencies")
     def test_same_view_resized_preserves_stop_line_distance(self) -> None:
@@ -232,7 +354,7 @@ class ReplayApproachTests(unittest.TestCase):
         self,
     ) -> None:
         tracker = SignalTargetTracker(TARGET)
-        for n, color in enumerate(("green", "yellow"), 1):
+        for n, color in enumerate(("green", "yellow", "yellow"), 1):
             req = request(n)
             meta = replace(
                 req.frame.meta,
@@ -255,7 +377,7 @@ class ReplayApproachTests(unittest.TestCase):
             self.assertEqual(obs.signal.meta.configuration_id, "mount-v1")
             self.assertIsNone(obs.timing)
         assert obs.signal and obs.signal.value
-        self.assertEqual(obs.signal.value.yellow_started_at, meta.aligned_at)
+        self.assertEqual(obs.signal.value.yellow_started_at, request(2).frame.meta.aligned_at)
         self.assertIsNotNone(obs.signal.value.yellow_event_id)
 
     def test_camera_selection_controls_replay_assumptions_and_all_inputs_get_target_settings(

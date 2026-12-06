@@ -90,14 +90,17 @@ class TrafficModelAdapter:
             )
         )
         meta = model_input.frame.meta
+        observations = self._tracker.observe(model_input, detections)
         return TrafficResult(
             model_id=self._model_id,
             model_version=self._version,
             input_sequence=model_input.sequence,
             frame_id=meta.record_id,
             input_at=meta.aligned_at or meta.source_at,
-            observations=self._tracker.observe(model_input, detections),
+            observations=observations,
             detections=detections,
+            target_index=self._tracker.target_index,
+            light_tracks=self._tracker.light_tracks,
         )
 
 

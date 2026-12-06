@@ -60,6 +60,7 @@ class TrafficPreprocessingTests(unittest.TestCase):
         tensor = session.run.call_args.args[1]["images"]
         np.testing.assert_array_equal(tensor[0], image[104:520, 240:1200, ::-1].transpose(2, 0, 1))
         self.assertEqual(result.detections[0].box_xyxy, (710, 294, 730, 309))
+        self.assertEqual(result.target_index, 0)
         self.assertEqual(result.observations.signal.value.color, "green")
         rgb.width = 1000
         rgb.data = image[:, :1000].tobytes()

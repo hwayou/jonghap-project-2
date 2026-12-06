@@ -73,6 +73,10 @@ class SignalTargetSettings:
 
     signal_roi: tuple[float, ...] = (0.48, 0.24, 0.53, 0.50)
     signal_hold_s: float = 0.4
+    signal_reacquire_grace_s: float = 0.4
+    hmm_memory_s: float = 0.60
+    hmm_observation_accuracy: float = 0.90
+    hmm_switch_probability: float = 0.70
 
     def __post_init__(self) -> None:
         x0, y0, x1, y1 = self.signal_roi
@@ -80,6 +84,14 @@ class SignalTargetSettings:
             raise ValueError("signal_roi requires ordered, normalized coordinates")
         if not isfinite(self.signal_hold_s) or self.signal_hold_s <= 0:
             raise ValueError("signal_hold_s must be finite and positive")
+        if not isfinite(self.signal_reacquire_grace_s) or self.signal_reacquire_grace_s < 0:
+            raise ValueError("signal_reacquire_grace_s must be finite and nonnegative")
+        if not isfinite(self.hmm_memory_s) or self.hmm_memory_s <= 0:
+            raise ValueError("hmm_memory_s must be finite and positive")
+        if not 1 / 3 < self.hmm_observation_accuracy < 1:
+            raise ValueError("hmm_observation_accuracy must be between 1/3 and 1 (exclusive)")
+        if not 0.5 < self.hmm_switch_probability < 1:
+            raise ValueError("hmm_switch_probability must be between 0.5 and 1 (exclusive)")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -218,6 +230,10 @@ def read_settings(path: Path | None = None) -> Settings:
     signal_target = SignalTargetSettings(
         signal_roi=_coordinates(target, "signal_roi", default_target.signal_roi),
         signal_hold_s=_number(target, "signal_hold_s", default_target.signal_hold_s),
+        signal_reacquire_grace_s=_number(target, "signal_reacquire_grace_s", default_target.signal_reacquire_grace_s),
+        hmm_memory_s=_number(target, "hmm_memory_s", default_target.hmm_memory_s),
+        hmm_observation_accuracy=_number(target, "hmm_observation_accuracy", default_target.hmm_observation_accuracy),
+        hmm_switch_probability=_number(target, "hmm_switch_probability", default_target.hmm_switch_probability),
     )
     approach = ReplayApproach(
         lane_x=_coordinates(profile, "lane_x", default_replay.lane_x),

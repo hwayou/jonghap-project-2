@@ -206,6 +206,25 @@ class HudComponentsTests(unittest.TestCase):
         self.assertFalse(np.any(clean[200, 10]))
         self.assertFalse(np.any(clean[450, 300]))
 
+    def test_hud_shows_hmm_color_only_on_selected_box_and_preserves_raw_detections(self) -> None:
+        from dilemma_zone.adapters.outbound.view import hud
+
+        now = self.clock.now()
+        signal = synthetic_observations(now).signal
+        signal = replace(signal, meta=replace(signal.meta, confidence=0.65))
+        raw = SignalDetection(label="green", score=0.91, box_xyxy=(0, 0, 1, 1))
+        target = replace(raw, box_xyxy=(1, 1, 2, 2))
+        result = TrafficResult(
+            model_id="traffic", model_version="test", input_sequence=1,
+            frame_id=self.frame.meta.record_id, input_at=now,
+            observations=PerceptionObservations(signal=signal), detections=(raw, target), target_index=1,
+        )
+        state = replace(self.state, perception=PerceptionState(results=(result,)))
+        with patch.object(hud, "draw_signals") as draw:
+            hud.draw_hud(state, hud.StatusPanel.read(state, now, self.validator))
+        self.assertEqual(draw.call_args.args[1], [raw, replace(target, label="yellow", score=0.65)])
+        self.assertEqual(result.detections[1], target)
+
     def test_panel_uses_current_decision_and_expires_readings(self) -> None:
         from dilemma_zone.adapters.outbound.view.hud import StatusPanel
 

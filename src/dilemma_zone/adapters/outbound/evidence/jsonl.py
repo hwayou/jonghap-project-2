@@ -28,6 +28,7 @@ def _model_record(result: ModelResult) -> dict[str, object]:
     }
     if isinstance(result, TrafficResult):
         record["detections"] = [asdict(item) for item in result.detections]
+        record["target_index"] = result.target_index
     elif isinstance(result, StopLineResult):
         record["mask"] = {
             "width": result.width,
