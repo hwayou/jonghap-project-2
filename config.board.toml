@@ -1,0 +1,84 @@
+# TDA4VM SK, RealSense D435i, HDMI 모니터용 실행 설정
+[adapters]
+camera = "src/dilemma_zone/adapters/outbound/camera/realsense.py"
+clock = "src/dilemma_zone/adapters/outbound/clock/monotonic.py"
+speed = "src/dilemma_zone/adapters/outbound/speed/onnx.py"
+deceleration = "src/dilemma_zone/adapters/outbound/deceleration/fixed.py"
+
+traffic = "src/dilemma_zone/adapters/outbound/model_inference/traffic/onnx.py"
+stopline = "src/dilemma_zone/adapters/outbound/model_inference/stopline/onnx.py"
+algorithm = "src/dilemma_zone/adapters/outbound/dilemma_zone_conditions/kinematic.py"
+
+notification = "src/dilemma_zone/adapters/outbound/notification/discard.py"
+output = "src/dilemma_zone/adapters/outbound/output/console.py"
+evidence = "src/dilemma_zone/adapters/outbound/evidence/none.py"
+
+[adapter_options.camera]
+depth_enabled = false
+color_width = 1920
+color_height = 1080
+depth_width = 640
+depth_height = 360
+width = 1440
+height = 810
+fps = 15
+
+[adapter_options.speed]
+intra_op_num_threads = 1
+
+[adapter_options.traffic]
+intra_op_num_threads = 1
+input_crop_origin = [240, 104]
+
+[adapter_options.stopline]
+intra_op_num_threads = 1
+
+[models]
+# ONNX 경로를 지정하면 영상 속도를 추정한다. 빈 문자열이면 센서 속도를 조회한다.
+speed = "models/speed/model/nuimages-l1.onnx"
+traffic = "models/traffic/model/traffic_v2_yolox_nano_lite_960x416.onnx"
+stopline = "models/stopline/model/stopline71621_mnv2_deeplabv3lite_960x416.onnx"
+
+[application]
+session_id = "driving-session"
+imu_enabled = false
+inference_worker_nice = 10
+
+# 직진 대상 신호등 선택·추적에 사용하는 공통 설정.
+[signal_target]
+signal_roi = [0.48, 0.24, 0.53, 0.50]
+signal_hold_s = 0.4
+
+[view]
+mode = "display"
+backend = "kms"
+display_index = 0
+
+[clock]
+id = "board-monotonic"
+# 시계 팩터리에 전달할 초기 시각(나노초).
+ns = 2_000_000_000
+
+[buffer]
+max_frames = 8
+max_imu_samples = 64
+max_in_flight = 1
+imu_window_ns = 100_000_000
+
+[validation]
+max_age_ns = 5_000_000_000
+max_skew_ns = 500_000_000
+max_speed_skew_ns = 2_000_000_000
+recovery_window_ns = 1_100_000_000
+require_arrival_time = true
+require_acceleration = false
+
+[parameters]
+version = "kinematic-reference-v1"
+source = "Development assumptions for the kinematic calculator"
+reaction_time_s = 1.0
+time_margin_s = 0.2
+distance_margin_m = 1.0
+
+[delivery]
+# repeat_interval_ns를 생략하면 직전에 성공한 알림과 내용이 같을 때 전달을 건너뛴다.

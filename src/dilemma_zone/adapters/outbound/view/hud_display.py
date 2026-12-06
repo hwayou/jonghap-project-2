@@ -2,7 +2,7 @@
 
 import os
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from importlib import import_module
 from typing import Any
@@ -10,24 +10,88 @@ from typing import Any
 from dilemma_zone.application.driving_state import DrivingState
 from dilemma_zone.application.observation_validation import ObservationValidator
 from dilemma_zone.application.ports.clock.port import ClockPort
+from dilemma_zone.application.ports.model_inference.port import (
+    InputRegionProvider,
+    ModelInferencePort,
+)
 from dilemma_zone.settings import Settings, ViewMode
 
 from ..clock._replay import ReplayFrameClock
-from .hud import HUD_W, HUD_X, LAST_BOTTOM, LAST_TOP, SIZE, StatusPanel, draw_hud
+from .hud import (
+    HUD_W,
+    HUD_X,
+    INPUT_REGIONS,
+    LAST_BOTTOM,
+    LAST_TOP,
+    SIZE,
+    RegionModels,
+    StatusPanel,
+    draw_hud,
+)
 
 
-class HudDisplay:
+def region_models_for(models: Mapping[str, ModelInferencePort]) -> RegionModels:
+    return tuple(
+        (role, model)
+        for role, model in models.items()
+        if role in INPUT_REGIONS and isinstance(model, InputRegionProvider)
+    )
+
+
+class HudRenderer:
     def __init__(
-        self, pg: Any, screen: Any, clock: ClockPort, settings: Settings
+        self,
+        present: Callable[[Any], None],
+        clock: ClockPort,
+        settings: Settings,
+        region_models: RegionModels = (),
     ) -> None:
-        self.pg = pg
-        self.screen = screen
+        self._present = present
         self.clock = clock
+        self.region_models = region_models
         self.validator = ObservationValidator(settings.validation)
         self.interactive = settings.view.mode == ViewMode.WINDOW
         self.expanded = False
         self.scroll = 0
-        self._drawn: tuple[int, int, StatusPanel, tuple[int, int]] | None = None
+        self._drawn: tuple[int, int, StatusPanel] | None = None
+
+    def render(self, state: DrivingState) -> None:
+        if state.latest_frame is None:
+            return
+        status = StatusPanel.read(
+            state,
+            state.latest_frame.meta.source_at
+            if isinstance(self.clock, ReplayFrameClock)
+            else self.clock.now(),
+            self.validator,
+            interactive=self.interactive,
+            expanded=self.expanded,
+            scroll=self.scroll,
+        )
+        key = (
+            state.frame_sequence,
+            state.perception.input_sequence,
+            status,
+        )
+        if key == self._drawn:
+            return
+        image = draw_hud(state, status, self.region_models)
+        self._present(image)
+        self._drawn = key
+
+
+class HudDisplay(HudRenderer):
+    def __init__(
+        self,
+        pg: Any,
+        screen: Any,
+        clock: ClockPort,
+        settings: Settings,
+        region_models: RegionModels = (),
+    ) -> None:
+        self.pg = pg
+        self.screen = screen
+        super().__init__(self._flip, clock, settings, region_models)
 
     def poll(self) -> bool:
         for event in self.pg.event.get():
@@ -61,28 +125,7 @@ class HudDisplay:
         self.expanded = not self.expanded
         self.scroll = 0
 
-    def render(self, state: DrivingState) -> None:
-        if state.latest_frame is None:
-            return
-        status = StatusPanel.read(
-            state,
-            state.latest_frame.meta.source_at
-            if isinstance(self.clock, ReplayFrameClock)
-            else self.clock.now(),
-            self.validator,
-            interactive=self.interactive,
-            expanded=self.expanded,
-            scroll=self.scroll,
-        )
-        key = (
-            state.frame_sequence,
-            state.perception.input_sequence,
-            status,
-            self.screen.get_size(),
-        )
-        if key == self._drawn:
-            return
-        image = draw_hud(state, status)
+    def _flip(self, image: Any) -> None:
         surface = self.pg.image.frombuffer(image, SIZE, "BGR")
         bounds = surface.get_rect().fit(self.screen.get_rect())
         self.screen.fill((14, 17, 21))
@@ -90,11 +133,14 @@ class HudDisplay:
             surface = self.pg.transform.smoothscale(surface, bounds.size)
         self.screen.blit(surface, bounds)
         self.pg.display.flip()
-        self._drawn = key
 
 
 @contextmanager
-def open_display(settings: Settings, clock: ClockPort) -> Iterator[HudDisplay]:
+def open_display(
+    settings: Settings,
+    clock: ClockPort,
+    models: Mapping[str, ModelInferencePort] | None = None,
+) -> Iterator[HudDisplay]:
     """창 초기화, 이벤트 처리, 표시, 종료는 모두 메인 스레드에서 호출한다."""
     os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
     pg = import_module("pygame")
@@ -130,7 +176,7 @@ def open_display(settings: Settings, clock: ClockPort) -> Iterator[HudDisplay]:
             size, pg.FULLSCREEN if fullscreen else pg.RESIZABLE, display=index
         )
         pg.display.set_caption("Dilemma Zone   |   Esc: close")
-        yield HudDisplay(pg, screen, clock, settings)
+        yield HudDisplay(pg, screen, clock, settings, region_models_for(models or {}))
     except pg.error as exc:
         raise RuntimeError(f"HUD {settings.view.mode.value} 표시 실패: {exc}") from exc
     finally:

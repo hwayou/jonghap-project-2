@@ -1,7 +1,10 @@
 """설정에 맞는 어댑터와 유스케이스를 연결하고 앱을 한 차례 실행한다."""
 
+import os
+import sys
 from contextlib import ExitStack
 from dataclasses import dataclass
+from functools import partial
 
 from dilemma_zone.application.run_stats import RunStats
 from dilemma_zone.application.state_store import DrivingStateStore
@@ -86,7 +89,18 @@ def build_application(
         else None,
         evidence_recorder=adapters.evidence,
     )
+    configure_worker = None
+    if settings.inference_worker_nice is not None:
+        if not sys.platform.startswith("linux"):
+            raise ValueError(
+                "inference_worker_nice requires Linux per-thread scheduling"
+            )
+        # Linux에서 who=0은 호출한 스레드에만 적용된다.
+        configure_worker = partial(
+            os.setpriority, os.PRIO_PROCESS, 0, settings.inference_worker_nice
+        )
     inferencer = InferModelsService(
+        configure_worker=configure_worker,
         store=store,
         inference_input_buffer=inference_input_buffer,
         clock=adapters.clock,
@@ -119,6 +133,7 @@ def build_application(
     )
 
     runtime = DrivingRuntime(
+        configure_speed_worker=configure_worker,
         store=store,
         max_in_flight=settings.buffer.max_in_flight,
         collector=collector,

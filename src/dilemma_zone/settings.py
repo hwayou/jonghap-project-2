@@ -56,8 +56,13 @@ class ViewMode(StrEnum):
 class ViewSettings:
     mode: ViewMode = ViewMode.NONE
     display_index: int = 0
+    backend: str = "sdl"
 
     def __post_init__(self) -> None:
+        if self.backend not in {"sdl", "kms"}:
+            raise ValueError("view.backend must be sdl or kms")
+        if self.backend == "kms" and self.mode != ViewMode.DISPLAY:
+            raise ValueError("view.backend=kms requires display mode")
         if type(self.display_index) is not int or self.display_index < 0:
             raise ValueError("view.display_index must be a nonnegative integer")
 
@@ -121,6 +126,7 @@ class Settings:
     replay_approach: ReplayApproach | None = None
     signal_target: SignalTargetSettings = field(default_factory=SignalTargetSettings)
     view: ViewSettings = field(default_factory=ViewSettings)
+    inference_worker_nice: int | None = None
     imu_enabled: bool = True
     config_dir: Path = field(default_factory=Path.cwd)
     adapter_options: Mapping[str, Mapping[str, object]] = field(default_factory=dict)
@@ -257,6 +263,13 @@ def read_settings(path: Path | None = None) -> Settings:
         else None
     )
     imu_enabled = _boolean(app, "imu_enabled") if "imu_enabled" in app else True
+    nice = (
+        _integer(app, "inference_worker_nice")
+        if "inference_worker_nice" in app
+        else None
+    )
+    if nice is not None and not 0 <= nice <= 19:
+        raise ValueError("application.inference_worker_nice must be between 0 and 19")
     return Settings(
         video_output=_string(adapters, "video_output")
         if "video_output" in adapters
@@ -264,6 +277,7 @@ def read_settings(path: Path | None = None) -> Settings:
         signal_target=signal_target,
         replay_approach=approach,
         view=ViewSettings(
+            backend=_string(view, "backend") if "backend" in view else "sdl",
             mode=ViewMode(_string(view, "mode")) if "mode" in view else ViewMode.NONE,
             display_index=_integer(view, "display_index")
             if "display_index" in view
@@ -271,6 +285,7 @@ def read_settings(path: Path | None = None) -> Settings:
         ),
         session_id=_string(app, "session_id"),
         imu_enabled=imu_enabled,
+        inference_worker_nice=nice,
         clock=TimePoint(clock_id=_string(clock, "id"), ns=_integer(clock, "ns")),
         adapters=AdapterSettings(
             imu=_string(adapters, "imu") if imu_enabled or "imu" in adapters else None,

@@ -13,6 +13,7 @@ from dilemma_zone.application.ports.model_inference.dto import (
     StopLineResult,
     TrafficResult,
 )
+from dilemma_zone.application.ports.model_inference.port import InputRegionProvider
 from dilemma_zone.domain.values import Judgement
 
 from .hud_inputs import InputRow, blocker_text, elapsed, input_rows
@@ -21,6 +22,7 @@ cv2 = import_module("cv2")
 np = import_module("numpy")
 type Frame = Any  # OpenCV BGR uint8 캔버스
 type Color = tuple[int, int, int]
+type RegionModels = tuple[tuple[str, InputRegionProvider], ...]
 SIZE = (1280, 720)
 INK = (38, 32, 25)
 WHITE = (249, 248, 242)
@@ -30,6 +32,18 @@ AMBER = (79, 208, 255)
 RED = (105, 103, 255)
 STOPLINE = (239, 111, 232)
 CROSSWALK = (220, 154, 77)
+# 8비트 채널값마다 기존 합성식의 결과를 한 번만 계산한다.
+_PIXEL_VALUES = np.arange(256, dtype=np.uint8).reshape(256, 1, 1)
+_MARKING_LUTS = {
+    category: (_PIXEL_VALUES * 0.4 + np.asarray(color) * 0.6).astype(np.uint8)
+    for category, color in ((2, CROSSWALK), (1, STOPLINE))
+}
+_PANEL_PIXELS = np.repeat(_PIXEL_VALUES, 3, axis=2)
+_PANEL_LUT = cv2.addWeighted(_PANEL_PIXELS, 0.13, np.full_like(_PANEL_PIXELS, INK), 0.87, 0)
+INPUT_REGIONS = {
+    "traffic": ("TRAFFIC ROI", (245, 219, 66)),
+    "stopline": ("STOP LINE ROI", STOPLINE),
+}
 VERDICTS = {
     Judgement.PASS_ONLY: ("GO", MINT),
     Judgement.STOP_ONLY: ("STOP", RED),
@@ -57,7 +71,7 @@ def panel(
     img: Frame, x: int, y: int, w: int, h: int, accent: tuple[int, int, int]
 ) -> None:
     roi = img[y : y + h, x : x + w]
-    cv2.addWeighted(roi, 0.13, np.full_like(roi, INK), 0.87, 0, dst=roi)
+    cv2.LUT(roi, _PANEL_LUT, dst=roi)
     cv2.rectangle(img, (x, y), (x + 3, y + h - 1), accent, -1)
 
 
@@ -65,9 +79,12 @@ def draw_road_markings(image: Frame, result: StopLineResult) -> None:
     """원본 좌표의 분할 마스크를 캔버스에 맞춰 시연 색상으로 합성한다."""
     mask = np.frombuffer(result.mask, np.uint8).reshape(result.height, result.width)
     mask = cv2.resize(mask, SIZE, interpolation=cv2.INTER_NEAREST)
-    for category, color in ((2, CROSSWALK), (1, STOPLINE)):
-        selected = mask == category
-        image[selected] = image[selected] * 0.4 + np.asarray(color) * 0.6
+    for category, lut in _MARKING_LUTS.items():
+        selected = cv2.inRange(mask, category, category)
+        x, y, w, h = cv2.boundingRect(selected)
+        if w:
+            region = image[y:y + h, x:x + w]
+            cv2.copyTo(cv2.LUT(region, lut), selected[y:y + h, x:x + w], region)
 
 
 def draw_signals(
@@ -354,7 +371,29 @@ class StatusPanel:
         return max(0, len(self.detail_lines) - 10)
 
 
-def draw_hud(state: DrivingState, status: StatusPanel) -> Frame:
+def draw_input_regions(image: Frame, models: RegionModels, width: int, height: int) -> None:
+    for role, model in models:
+        try:
+            x0, y0, x1, y1 = model.input_region(width, height)
+        except ValueError:
+            # 이 해상도를 받지 못하는 모델에는 표시할 입력 영역이 없다.
+            continue
+        x = round(x0 * SIZE[0] / width)
+        y = round(y0 * SIZE[1] / height)
+        right = round(x1 * SIZE[0] / width) - 1
+        bottom = round(y1 * SIZE[1] / height) - 1
+        if right < x or bottom < y:
+            continue
+        text, color = INPUT_REGIONS[role]
+        cv2.rectangle(image, (x, y), (right, bottom), INK, 4)
+        cv2.rectangle(image, (x, y), (right, bottom), color, 2)
+        caption_y = y + 19 if role == "traffic" else bottom - 6
+        xy = (x + 6, caption_y)
+        label(image, text, xy, 0.5, INK, 4)
+        label(image, text, xy, 0.5, color, 1)
+
+
+def draw_hud(state: DrivingState, status: StatusPanel, region_models: RegionModels = ()) -> Frame:
     frame = state.latest_frame
     assert frame is not None
     rgb = frame.rgb
@@ -375,6 +414,7 @@ def draw_hud(state: DrivingState, status: StatusPanel) -> Frame:
             rgb.height,
         ):
             draw_road_markings(image, result)
+    draw_input_regions(image, region_models, rgb.width, rgb.height)
     draw_signals(image, detections, rgb.width, rgb.height)
     status.draw(image)
     return image

@@ -34,6 +34,7 @@ class DrivingRuntime:
         notifier: DeliverNotificationPort,
         output: OutputDrivingStatePort,
         speed_estimation: EstimateVideoSpeedPort | None = None,
+        configure_speed_worker: Callable[[], None] | None = None,
     ) -> None:
         self.store = store
         self.max_in_flight = max_in_flight
@@ -43,6 +44,7 @@ class DrivingRuntime:
         self.notifier = notifier
         self.output = output
         self.speed_estimation = speed_estimation
+        self.configure_speed_worker = configure_speed_worker
 
     def collect_hardware(self) -> DrivingState:
         """모델 실행과 독립적으로 센서 입력을 한 번 수집한다."""
@@ -132,6 +134,8 @@ class DrivingRuntime:
                     result.result()
 
         def estimate_speed() -> None:
+            if self.configure_speed_worker is not None:
+                self.configure_speed_worker()
             assert self.speed_estimation is not None
             for _ in snapshots():
                 if self.speed_estimation.estimate_latest():
@@ -172,7 +176,11 @@ class DrivingRuntime:
             speed = self.speed_estimation
             speed_worker = (
                 resources.enter_context(
-                    ThreadPoolExecutor(max_workers=1, thread_name_prefix="speed")
+                    ThreadPoolExecutor(
+                        max_workers=1,
+                        thread_name_prefix="speed",
+                        initializer=self.configure_speed_worker,
+                    )
                 )
                 if speed is not None
                 else None

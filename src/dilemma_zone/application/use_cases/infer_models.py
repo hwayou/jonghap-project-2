@@ -55,6 +55,7 @@ class InferModelsService(InferModelsPort):
         models: Mapping[str, ModelInferencePort],
         evidence: EvidencePort,
         stats: RunStats | None = None,
+        configure_worker: Callable[[], None] | None = None,
     ) -> None:
         if set(models) != set(inference_input_buffer.model_ids):
             raise ValueError("model ports and buffer consumers must match")
@@ -68,6 +69,7 @@ class InferModelsService(InferModelsPort):
         self.models = dict(models)
         self.evidence = evidence
         self.stats = stats
+        self.configure_worker = configure_worker
 
     def infer(self) -> DrivingState:
         with self.open_workers() as submit:
@@ -81,7 +83,11 @@ class InferModelsService(InferModelsPort):
         with self.store.inference_lock, ExitStack() as stack:
             workers = {
                 model_id: stack.enter_context(
-                    ThreadPoolExecutor(max_workers=1, thread_name_prefix=model_id)
+                    ThreadPoolExecutor(
+                        max_workers=1,
+                        thread_name_prefix=model_id,
+                        initializer=self.configure_worker,
+                    )
                 )
                 for model_id in self.models
             }

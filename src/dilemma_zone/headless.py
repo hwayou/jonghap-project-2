@@ -117,8 +117,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             else:
                 from .adapters.inbound.gui.session import run_visual
                 from .adapters.outbound.view.hud_display import open_display
+                from .adapters.outbound.view.kms_display import open_kms_display
 
-                with open_display(settings, adapters.clock) as display:
+                with (
+                    open_kms_display(settings, adapters.clock, adapters.models)
+                    if settings.view.backend == "kms"
+                    else open_display(settings, adapters.clock, adapters.models)
+                ) as display:
                     run_visual(
                         app.runtime,
                         render=display.render,

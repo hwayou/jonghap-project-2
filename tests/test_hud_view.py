@@ -119,6 +119,36 @@ class HudComponentsTests(unittest.TestCase):
         )
         self.validator = ObservationValidator(self.settings.validation)
 
+    def test_model_input_outlines_are_visible_before_inference(self) -> None:
+        from unittest.mock import Mock
+
+        from dilemma_zone.adapters.outbound.view.hud import (
+            INPUT_REGIONS,
+            StatusPanel,
+            draw_hud,
+        )
+
+        traffic = Mock()
+        traffic.input_region.return_value = (240, 104, 1200, 520)
+        stopline = Mock()
+        stopline.input_region.return_value = (240, 402, 1200, 810)
+        rgb = replace(self.frame.rgb, width=1440, height=810, data=bytes(1440 * 810 * 3))
+        depth = replace(self.frame.depth, width=1440, height=810, data=bytes(1440 * 810 * 2))
+        state = replace(self.state, latest_frame=replace(self.frame, rgb=rgb, depth=depth))
+        status = StatusPanel.read(state, self.clock.now(), self.validator)
+        models = (("traffic", traffic), ("stopline", stopline))
+        image = draw_hud(state, status, models)
+        traffic.input_region.assert_called_once_with(1440, 810)
+        stopline.input_region.assert_called_once_with(1440, 810)
+        self.assertEqual(tuple(image[92, 600]), INPUT_REGIONS["traffic"][1])
+        self.assertEqual(tuple(image[357, 600]), INPUT_REGIONS["stopline"][1])
+        self.assertEqual(tuple(image[719, 600]), INPUT_REGIONS["stopline"][1])
+        self.assertEqual(tuple(image[250, 600]), (0, 0, 0))
+        traffic.input_region.side_effect = ValueError("crop exceeds frame")
+        image = draw_hud(state, status, models)
+        self.assertEqual(tuple(image[92, 600]), (0, 0, 0))
+        self.assertEqual(tuple(image[357, 600]), INPUT_REGIONS["stopline"][1])
+
     def test_draws_only_matching_regions_preserves_rgb_and_demo_palette(self) -> None:
         from dilemma_zone.adapters.outbound.view.hud import (
             CROSSWALK,
