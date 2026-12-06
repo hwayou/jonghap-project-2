@@ -122,16 +122,7 @@ class DrivingRuntime:
                 render(state)
 
         def detect() -> None:
-            pending: deque[Future[DrivingState]] = deque()
-            with self.inferencer.open_workers(self.decide_and_output) as submit:
-                for state in snapshots():
-                    assert state.latest_frame is not None
-                    self.collector.collect((state.latest_frame,))
-                    pending.append(submit())
-                    if len(pending) >= self.max_in_flight:
-                        pending.popleft().result()
-                for result in pending:
-                    result.result()
+            self._detect_frames(snapshots())
 
         def estimate_speed() -> None:
             if self.configure_speed_worker is not None:
@@ -162,6 +153,18 @@ class DrivingRuntime:
                 self.store.finish_capture(finished)
             for task in tasks:
                 task.result()
+
+    def _detect_frames(self, snapshots: Iterator[DrivingState]) -> None:
+        pending: deque[Future[DrivingState]] = deque()
+        with self.inferencer.open_workers(self.decide_and_output) as submit:
+            for state in snapshots:
+                assert state.latest_frame is not None
+                self.collector.collect((state.latest_frame,))
+                pending.append(submit())
+                if len(pending) >= self.max_in_flight:
+                    pending.popleft().result()
+            for result in pending:
+                result.result()
 
     def analyze_collected(self) -> None:
         """수집이 끝난 입력으로 인식·판정·알림·출력을 실행한다."""

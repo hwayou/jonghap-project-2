@@ -1,6 +1,7 @@
 """정지선 분할 ONNX의 전·후처리를 모델 포트에 연결한다."""
 
 from threading import Lock
+from typing import Any
 
 from dilemma_zone.adapter_plugins import AdapterContext
 from dilemma_zone.application.ports.model_inference.dto import (
@@ -44,8 +45,14 @@ class StopLineModelAdapter:
                 processor = StopLineProcessor(self._helper, (width, height))
                 self._processor = processor
             tensor = processor.input_tensor(frame_rgb)
-            logits = self._session.run(None, {self._input_name: tensor})[0]
-            pixels = processor.mask_bytes(logits)
+            return self.infer_prepared(model_input, processor, tensor)
+
+    def infer_prepared(
+        self, model_input: ModelInput, processor: StopLineProcessor, tensor: Any
+    ) -> StopLineResult:
+        width, height = processor.frame_size
+        logits = self._session.run(None, {self._input_name: tensor})[0]
+        pixels = processor.mask_bytes(logits)
         meta = model_input.frame.meta
         # TODO: 실물 입력에서는 선택한 차로의 정지선 마스크와 정렬된 frame.depth로
         # 정지선까지의 거리(m)를 구한다. 무효 깊이(0)와 보정값, 차량 앞단 기준을 반영한다.

@@ -72,6 +72,11 @@ class TrafficModelAdapter:
 
     def infer(self, model_input: ModelInput) -> TrafficResult:
         tensor, scale = self._prepare_input(model_input)
+        return self.infer_prepared(model_input, tensor, scale)
+
+    def infer_prepared(
+        self, model_input: ModelInput, tensor: Any, scale: tuple[float, float]
+    ) -> TrafficResult:
         outputs = self._session.run(list(self._helper.OUTPUT_NAMES), {"images": tensor})
         boxes, scores, labels = self._helper.decode(outputs)
         if self._crop_origin is None:
