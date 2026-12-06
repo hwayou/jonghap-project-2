@@ -129,6 +129,8 @@ def build_adapters(
                 model_id=role if role in MODEL_ROLES or video_speed else None,
                 signal_target=settings.signal_target,
                 replay_approach=replay_approach if role in MODEL_ROLES else None,
+                open_accelerometer=getattr(camera, "open_accelerometer", None)
+                if role == "speed" else None,
             ),
         )
         method = "estimate_speed" if video_speed else PORT_METHODS[role]

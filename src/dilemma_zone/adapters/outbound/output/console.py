@@ -4,6 +4,7 @@ import json
 
 from dilemma_zone.adapter_plugins import AdapterContext
 from dilemma_zone.application.ports.output.dto import OutputRequest
+from dilemma_zone.application.ports.speed.dto import FilteredSpeed
 
 
 class ConsoleOutput:
@@ -23,6 +24,17 @@ class ConsoleOutput:
                 {
                     "origin": speed.meta.origin if speed is not None else None,
                     "speed_mps": speed.value if speed is not None else None,
+                    "speed_filter": {
+                        "provider": speed.meta.provider_id,
+                        "updated_ns": speed.meta.received_at.ns,
+                        "source_ns": speed.meta.source_at.ns,
+                        "anchor_id": speed.visual_anchor.record_id,
+                        "anchor_source_ns": speed.visual_anchor.source_at.ns,
+                        "variance_m2_s2": speed.variance_m2_s2,
+                        "issues": [issue.code for issue in speed.issues],
+                    }
+                    if isinstance(speed, FilteredSpeed)
+                    else None,
                     "algorithm": result.algorithm_version
                     if result is not None
                     else None,
@@ -37,6 +49,12 @@ class ConsoleOutput:
                     if policy is not None
                     else None,
                     "judgement": decision.judgement if decision is not None else None,
+                    "judgement_issues": [
+                        {"code": issue.code, "detail": issue.detail}
+                        for issue in decision.issues
+                    ]
+                    if decision is not None
+                    else [],
                     "notification": decision.notification
                     if decision is not None
                     else None,

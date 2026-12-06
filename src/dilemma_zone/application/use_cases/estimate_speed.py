@@ -14,7 +14,10 @@ from dilemma_zone.application.ports.speed.dto import (
     SpeedEstimationInput,
     SpeedWindowSpec,
 )
-from dilemma_zone.application.ports.speed.port import EstimateSpeedPort
+from dilemma_zone.application.ports.speed.port import (
+    EstimateSpeedPort,
+    MotionAidedSpeedPort,
+)
 from dilemma_zone.application.run_stats import RunStats
 from dilemma_zone.application.state_store import DrivingStateStore, record_evidence
 
@@ -43,21 +46,34 @@ class EstimateSpeedService:
         self._session_id = store.snapshot().session_id
         self._capture_lock = Lock()
         self._inference_lock = Lock()
+        self._fusion = (
+            estimator if isinstance(estimator, MotionAidedSpeedPort) else None
+        )
+        self._generation = 0
 
     def offer(self, frame: CameraFrame) -> None:
-        """수집 스레드에서 참조만 보관한다. 누락된 표본 구간은 새로 시작한다."""
+        """매 캡처에서 속도를 전파하고 모델 입력은 지정한 간격으로 보관한다."""
         meta = frame.meta
         if meta.session_id != self._session_id:
             return
         at = meta.source_at
         with self._capture_lock:
+            if self._fusion is not None:
+                prediction = self._fusion.predict(frame)
+                if prediction is not None:
+                    self.store.publish_speed(prediction)
             if self._frames:
                 last = self._frames[-1].meta
-                same_source = (meta.provider_id, at.clock_id, meta.calibration_id) == (
-                    last.provider_id,
-                    last.source_at.clock_id,
-                    last.calibration_id,
+                same_source = (
+                    meta.provider_id == last.provider_id
+                    and meta.origin == last.origin
+                    and meta.configuration_id == last.configuration_id
+                    and meta.calibration_id == last.calibration_id
+                    and at.clock_id == last.source_at.clock_id
+                    and at.ns >= last.source_at.ns
                 )
+                if not same_source:
+                    self._generation += 1
                 if same_source and (
                     meta.record_id == last.record_id or at.ns < self._next_ns
                 ):
@@ -79,6 +95,7 @@ class EstimateSpeedService:
         with self._inference_lock:
             with self._capture_lock:
                 request, self._pending = self._pending, None
+                generation = self._generation
             if request is None:
                 return False
             meta = request.reference_frame.meta
@@ -118,8 +135,20 @@ class EstimateSpeedService:
                     self.stats.speed.failed += 1
                 else:
                     self.stats.speed.succeeded += 1
+            with self._capture_lock:
+                if generation != self._generation:
+                    return False
+                update = (
+                    self._fusion.correct(speed, request.reference_frame)
+                    if self._fusion is not None
+                    else speed
+                )
+                state = (
+                    self.store.publish_speed(update)
+                    if update is not None
+                    else self.store.snapshot()
+                )
             now = self.clock.now()
-            state = self.store.publish_speed(speed)
             record_evidence(
                 self.store,
                 self.evidence,

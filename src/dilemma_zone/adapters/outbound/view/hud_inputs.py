@@ -185,6 +185,11 @@ def input_rows(
             and isfinite(raw)
         ):
             text = f"{raw * 3.6 if field == 'speed' else raw:.1f} {unit}"
+        if field == "speed" and observation is not None:
+            if observation.meta.provider_id == "visual-kalman-speed":
+                name = "SPEED KF"
+            elif observation.meta.provider_id == "visual-imu-speed":
+                name = "SPEED KF+IMU"
         return InputRow(
             name,
             text,

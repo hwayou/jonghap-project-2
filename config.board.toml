@@ -2,7 +2,7 @@
 [adapters]
 camera = "src/dilemma_zone/adapters/outbound/camera/realsense.py"
 clock = "src/dilemma_zone/adapters/outbound/clock/monotonic.py"
-speed = "src/dilemma_zone/adapters/outbound/speed/onnx.py"
+speed = "src/dilemma_zone/adapters/outbound/speed/visual_imu.py"
 deceleration = "src/dilemma_zone/adapters/outbound/deceleration/fixed.py"
 
 traffic = "src/dilemma_zone/adapters/outbound/model_inference/traffic/onnx.py"
@@ -24,6 +24,10 @@ height = 810
 fps = 15
 
 [adapter_options.speed]
+visual_adapter = "src/dilemma_zone/adapters/outbound/speed/onnx.py"
+forward_axis = "z"
+max_imu_gap_s = 0.15
+max_anchor_age_s = 10.0
 intra_op_num_threads = 1
 
 [adapter_options.traffic]

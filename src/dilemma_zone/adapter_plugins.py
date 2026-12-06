@@ -13,6 +13,7 @@ from typing import cast
 
 from ._adapter_files import load_file_module
 from .application.ports.clock.port import ClockPort
+from .application.ports.imu.port import ReadAccelerationsPort
 from .settings import (
     LEGACY_ADAPTER_ROLES,
     AdapterSettings,
@@ -109,6 +110,7 @@ class AdapterContext:
     model_id: str | None = None
     replay_approach: ReplayApproach | None = None
     signal_target: SignalTargetSettings = SignalTargetSettings()
+    open_accelerometer: Callable[[], ReadAccelerationsPort] | None = None
 
 
 def _resolve_factory(role: str, adapter_id: str, config_dir: Path | None) -> object:

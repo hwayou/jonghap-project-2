@@ -8,6 +8,7 @@ from dilemma_zone.adapter_plugins import AdapterContext
 from dilemma_zone.application.ports.camera.dto import CameraFrame, DepthImage, RgbImage
 from dilemma_zone.application.ports.common.dto import ObservationMeta, TimePoint
 
+from ._accelerometer import RealSenseAccelerometer
 
 
 class RealSenseCamera:
@@ -60,6 +61,7 @@ class RealSenseCamera:
         profile = self.pipeline.start(config)
         context.resources.callback(self.pipeline.stop)
         self.device = profile.get_device()
+        self.resources = context.resources
         serial = self.device.get_info(self.rs.camera_info.serial_number)
         self.provider = f"realsense:{serial}"
         self.calibration = (
@@ -69,6 +71,11 @@ class RealSenseCamera:
             self.calibration = "rgb-only-depth-unavailable"
         self.configuration = f"{self.width}x{self.height}@{fps}"
         self.last_number: int | None = None
+
+    def open_accelerometer(self) -> RealSenseAccelerometer:
+        return RealSenseAccelerometer(
+            self.rs, self.device, self.clock, self.session_id, self.provider, self.resources
+        )
 
     def read_frames(self) -> tuple[CameraFrame, ...]:
         frames = self.pipeline.wait_for_frames(5000)

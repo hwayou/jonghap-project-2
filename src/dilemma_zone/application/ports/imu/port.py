@@ -2,7 +2,14 @@
 
 from typing import Protocol
 
-from dilemma_zone.application.ports.imu.dto import ImuSample
+from dilemma_zone.application.ports.common.dto import Observation
+from dilemma_zone.application.ports.imu.dto import ImuSample, Vector3
+
+
+class ReadAccelerationsPort(Protocol):
+    """카메라와 세션·공급원 ID를 공유하는 내장 가속도 표본(m/s²)을 한 번씩 반환한다."""
+
+    def read_accelerations(self) -> tuple[Observation[Vector3], ...]: ...
 
 
 class ReadImuSamplesPort(Protocol):
