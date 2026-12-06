@@ -10,7 +10,7 @@ from dilemma_zone.application.ports.model_inference.dto import (
 )
 
 from ...common.onnx_bundle import OnnxBackend, load_bundle, rgb_array
-from ._pixels import StopLineProcessor
+from ._pixels import StopLineProcessor, input_region
 from ._replay import road_observations
 
 __all__ = ["StopLineResult", "StopLineModelAdapter", "build"]
@@ -30,6 +30,9 @@ class StopLineModelAdapter:
         self._approach = context.replay_approach
         self._processor: StopLineProcessor | None = None
         self._lock = Lock()
+
+    def input_region(self, width: int, height: int) -> tuple[int, int, int, int]:
+        return input_region(self._helper, width, height)
 
     def infer(self, model_input: ModelInput) -> StopLineResult:
         frame_rgb = rgb_array(model_input)

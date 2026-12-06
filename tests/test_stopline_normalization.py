@@ -86,7 +86,14 @@ class StoplineRuntimeTests(unittest.TestCase):
                     height, width = source.shape[:2]
                     rgb = SimpleNamespace(width=width, height=height, encoding="rgb8", data=source.tobytes())
                     request = SimpleNamespace(sequence=1, frame=SimpleNamespace(rgb=rgb, meta=meta))
-                    result = adapter.infer(request)
+                    if (width, height) == (1440, 810):
+                        with (
+                            patch.object(cv2, "resize", side_effect=AssertionError),
+                            patch.object(Image.Image, "resize", side_effect=AssertionError),
+                        ):
+                            result = adapter.infer(request)
+                    else:
+                        result = adapter.infer(request)
                     self.assertEqual((result.width, result.height), (width, height))
                     canvas = np.full((416, 960, 3), helper.PAD_RGB, np.uint8)
                     x0, y0, x1, y1 = crop

@@ -4,6 +4,18 @@ from types import ModuleType
 from typing import Any
 
 
+def input_region(helper: ModuleType, width: int, height: int) -> tuple[int, int, int, int]:
+    ref_width, ref_height = helper.ORIGINAL_WH
+    if width * ref_height != height * ref_width:
+        raise ValueError(
+            f"Expected a front-camera frame with the {ref_width}x{ref_height} aspect ratio, "
+            f"got {width}x{height}"
+        )
+    scale = height / ref_height
+    x0, y0, x1, y1 = helper.CROP_XYXY
+    return round(x0 * scale), round(y0 * scale), round(x1 * scale), round(y1 * scale)
+
+
 class StopLineProcessor:
     """앱의 한 추론 세션이 재사용하는 입력 텐서와 원본 크기 마스크."""
 
@@ -14,15 +26,9 @@ class StopLineProcessor:
         self._helper = helper
         self._cv2 = cv2
         width, height = frame_size
-        ref_width, ref_height = helper.ORIGINAL_WH
-        if width * ref_height != height * ref_width:
-            raise ValueError(
-                f"Expected a front-camera frame with the {ref_width}x{ref_height} aspect ratio, "
-                f"got {width}x{height}"
-            )
         self.frame_size = frame_size
-        self.pixel_scale = height / ref_height
-        self._crop = tuple(round(edge * self.pixel_scale) for edge in helper.CROP_XYXY)
+        self.pixel_scale = height / helper.ORIGINAL_WH[1]
+        self._crop = input_region(helper, width, height)
         values = np.arange(256, dtype=np.float32)[None, :]
         self._lut = np.ascontiguousarray(
             (values / np.float32(255) - helper.MEAN[:, None]) / helper.STD[:, None]
@@ -34,7 +40,8 @@ class StopLineProcessor:
         self._full_mask = np.zeros(frame_size[::-1], dtype=np.uint8)
         self._roi = self._full_mask[y0:y1, x0:x1]
         self._roi_size = (x1 - x0, y1 - y0)
-        self._exact_resize = self._matches_pillow()
+        self._needs_resize = self._roi_size != helper.CONTENT_WH
+        self._exact_resize = self._needs_resize and self._matches_pillow()
 
     def _matches_pillow(self) -> bool:
         import numpy as np
@@ -61,9 +68,9 @@ class StopLineProcessor:
         if frame_rgb.shape[:2] != (height, width):
             raise ValueError(f"Expected a {width}x{height} front-camera frame")
         x0, y0, x1, y1 = self._crop
-        small = self._cv2.resize(
-            frame_rgb[y0:y1, x0:x1], self._helper.CONTENT_WH, interpolation=self._cv2.INTER_AREA
-        )
+        small = frame_rgb[y0:y1, x0:x1]
+        if self._needs_resize:
+            small = self._cv2.resize(small, self._helper.CONTENT_WH, interpolation=self._cv2.INTER_AREA)
         width, height = self._helper.CONTENT_WH
         for c, channel in enumerate(self._cv2.split(small)):
             self._cv2.LUT(channel, self._lut[c], dst=self._tensor[0, c, :height, :width])
@@ -71,7 +78,9 @@ class StopLineProcessor:
 
     def mask_bytes(self, logits: Any) -> bytes:
         classes = self._helper.class_mask(logits)
-        if not self._exact_resize:
+        if not self._needs_resize:
+            self._roi[:] = classes
+        elif not self._exact_resize:
             from PIL import Image
 
             restored = Image.fromarray(classes).resize(self._roi_size, Image.Resampling.NEAREST)

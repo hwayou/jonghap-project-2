@@ -1,8 +1,15 @@
 """공유 입력을 이용한 모델 추론 포트."""
 
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from dilemma_zone.application.ports.model_inference.dto import ModelInput, ModelResult
+
+
+@runtime_checkable
+class InputRegionProvider(Protocol):
+    """원본 픽셀 단위의 입력 영역을 반환한다. 우측과 하단 경계는 제외한다."""
+
+    def input_region(self, width: int, height: int) -> tuple[int, int, int, int]: ...
 
 
 class ModelInferencePort(Protocol):
