@@ -29,6 +29,7 @@ from dilemma_zone.application.ports.common.dto import (
     Issue,
     MotionObservations,
     Observation,
+    SignalColor,
 )
 from dilemma_zone.application.ports.model_inference.dto import PerceptionObservations
 from dilemma_zone.application.ports.speed.dto import CenterFrameSpeed
@@ -270,6 +271,116 @@ class HudComponentsTests(unittest.TestCase):
             hud.draw_hud(state, hud.StatusPanel.read(state, now, self.validator))
         self.assertEqual(draw.call_args.args[1], [raw, replace(target, label="yellow", score=0.65)])
         self.assertEqual(result.detections[1], target)
+
+    def test_first_stop_or_go_survives_recalculation_and_red_until_zero(self):
+        for first in (Judgement.STOP_ONLY, Judgement.PASS_ONLY):
+            with self.subTest(first=first):
+                self._check_first_yellow_until_zero(first)
+
+    def _check_first_yellow_until_zero(self, first):
+        from dilemma_zone.adapters.outbound.view.hud import StatusPanel
+
+        now = self.clock.now()
+        obs = synthetic_observations(now, session_id=self.state.session_id)
+        store = DrivingStateStore(self.state.session_id)
+        store.publish_speed(obs.speed)
+        perception = PerceptionObservations(direction=obs.direction, signal=obs.signal)
+        store.publish_perception(perception, (), 1, ())
+
+        def commit(judgement, event):
+            decision = DilemmaZoneDecision(
+                observation_version=store.snapshot().observation_version,
+                context=obs.context,
+                yellow_event_id=event,
+                decided_at=now,
+                valid_until=replace(now, ns=now.ns + 10**9),
+                judgement=judgement,
+                notification=NotificationIntent.CLEAR,
+                issues=(),
+            )
+            self.assertTrue(store.publish_decision(decision))
+
+        def panel():
+            return StatusPanel.read(store.snapshot(), self.clock.now(), self.validator)
+
+        event = obs.signal.value.yellow_event_id
+        commit(Judgement.BOTH, event)
+        self.assertFalse(store.snapshot().yellow_result.committed)
+        commit(first, event)
+        store.publish_speed(replace(obs.speed, value=8))
+        self.assertIsNone(store.snapshot().current_decision(now))
+        self.assertEqual(panel().judgement, first)
+        commit(Judgement.UNDETERMINED, event)
+        self.assertEqual(panel().judgement, first)
+        commit(Judgement.NEITHER, event)
+        self.assertEqual(
+            store.snapshot().current_decision(now).judgement, Judgement.NEITHER
+        )
+        self.assertEqual(panel().judgement, first)
+        red = replace(
+            obs.signal,
+            value=replace(
+                obs.signal.value, color=SignalColor.RED, yellow_event_id=None
+            ),
+        )
+        store.publish_perception(replace(perception, signal=red), (), 2, ())
+        commit(Judgement.OUT_OF_SCOPE, None)
+        self.clock.advance(2 * 10**9)
+        self.assertEqual(panel().judgement, first)
+        self.assertIsNotNone(panel().yellow_result_age)
+        store.publish_speed(None)
+        self.assertEqual(panel().judgement, first)
+        store.publish_speed(
+            replace(
+                obs.speed,
+                value=0,
+                issues=(Issue(code="expired_input", detail="speed"),),
+            )
+        )
+        self.assertEqual(panel().judgement, first)
+        store.publish_speed(replace(obs.speed, value=0))
+        self.assertEqual(store.snapshot().yellow_result.released, "stopped")
+        store.publish_speed(obs.speed)
+        self.assertIsNone(panel().yellow_result_age)
+
+    def test_yellow_result_resets_for_green_another_target_or_new_yellow(self):
+        from dilemma_zone.application.driving_state import YellowResult
+
+        obs = synthetic_observations(self.clock.now())
+        signal = obs.signal.value
+        saved = YellowResult(
+            obs.context, signal.yellow_event_id, Judgement.BOTH, self.clock.now()
+        )
+        red = saved.observe_signal(
+            replace(signal, color=SignalColor.RED, yellow_event_id=None)
+        )
+        self.assertTrue(red.red_seen)
+        self.assertIsNone(red.observe_signal(replace(signal, color=SignalColor.GREEN)))
+        self.assertIsNone(red.observe_signal(replace(signal, signal_id="other")))
+        self.assertIsNone(red.observe_signal(replace(signal, yellow_event_id="new")))
+
+    def test_passage_without_a_yellow_decision_is_shown_in_hud(self):
+        from dilemma_zone.application.driving_state import IntersectionPassage
+        from dilemma_zone.adapters.outbound.view.hud import StatusPanel
+        from dilemma_zone.application.ports.model_inference.dto import LightTracks
+
+        at = self.clock.now()
+        empty = frozenset()
+
+        def tracks(ns, ids):
+            return LightTracks(replace(at, ns=ns), frozenset(ids), frozenset(ids))
+
+        crossing = IntersectionPassage()
+        for ns in (0, 2_000_000_000):
+            crossing = crossing.observe(tracks(ns, empty), fixed_group=False)
+        self.assertFalse(crossing.passed)
+        for ns, ids in ((3_000_000_000, [1]), (4_000_000_000, []), (5_000_000_000, [])):
+            crossing = crossing.observe(tracks(ns, ids), fixed_group=False)
+        state = replace(self.state, intersection=crossing)
+        self.assertTrue(StatusPanel.read(state, at, self.validator).intersection_passed)
+        self.assertFalse(
+            crossing.observe(tracks(6_000_000_000, [2]), fixed_group=False).passed
+        )
 
     def test_panel_uses_current_decision_and_expires_readings(self) -> None:
         from dilemma_zone.adapters.outbound.view.hud import StatusPanel

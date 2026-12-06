@@ -81,6 +81,12 @@ class JsonlEvidence:
         if record.operation in ("collect", "estimate_speed"):
             payload["speed"] = asdict(state.speed) if state.speed is not None else None
         elif record.operation == "infer":
+            crossing = state.intersection
+            payload["intersection"] = {
+                "tracked_ids": sorted(crossing.light_ids),
+                "absent_since": asdict(crossing.absent_since) if crossing.absent_since else None,
+                "passed": crossing.passed,
+            }
             payload["observations"] = asdict(state.observations)
             payload["models"] = [
                 _model_record(result) for result in state.perception.results

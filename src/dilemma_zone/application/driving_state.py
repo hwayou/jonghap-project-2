@@ -1,6 +1,6 @@
 """관측·판정·전달 결과를 담는 주행상태."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from dilemma_zone.application.policies import (
@@ -16,6 +16,8 @@ from dilemma_zone.application.ports.common.dto import (
     Issue,
     Observation,
     ObservationMeta,
+    SignalColor,
+    SignalState,
     TimePoint,
 )
 from dilemma_zone.application.ports.dilemma_zone_conditions.dto import (
@@ -24,6 +26,8 @@ from dilemma_zone.application.ports.dilemma_zone_conditions.dto import (
 )
 from dilemma_zone.application.ports.imu.dto import ImuSample
 from dilemma_zone.application.ports.model_inference.dto import (
+    LIGHT_ABSENCE_NS,
+    LightTracks,
     ModelResult,
     PerceptionObservations,
     StopLineResult,
@@ -117,6 +121,90 @@ class DilemmaZoneDecision:
     diagnostics: DecisionDiagnostics | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class IntersectionPassage:
+    """같은 교차로에서 추적하던 신호등 전체의 연속 미검출 시간을 기록한다."""
+
+    light_ids: frozenset[int] = frozenset()
+    absent_since: TimePoint | None = None
+    passed: bool = False
+
+    def observe(
+        self, tracks: LightTracks | None, *, fixed_group: bool
+    ) -> "IntersectionPassage":
+        if tracks is None:
+            # 추론 오류는 신호등이 보이지 않았다는 관측이 아니다.
+            return (
+                replace(self, absent_since=None)
+                if self.absent_since and not self.passed
+                else self
+            )
+        if not self.light_ids or self.passed:
+            if tracks.visible:
+                return IntersectionPassage(tracks.visible)
+            return self
+        if not self.light_ids.isdisjoint(tracks.visible):
+            ids = self.light_ids if fixed_group else tracks.active
+            return IntersectionPassage(ids)
+        since = self.absent_since
+        if (
+            since is None
+            or since.clock_id != tracks.at.clock_id
+            or tracks.at.ns < since.ns
+        ):
+            return replace(self, absent_since=tracks.at)
+        if tracks.at.ns - since.ns >= LIGHT_ABSENCE_NS:
+            return replace(self, passed=True)
+        return self
+
+
+@dataclass(frozen=True, slots=True)
+class YellowResult:
+    """같은 접근로의 황색 판정 표시와 신호등 미검출에 따른 통과 추정 상태."""
+
+    context: DrivingContext
+    event_id: str
+    judgement: Judgement
+    at: TimePoint
+    red_seen: bool = False
+    released: Literal["stopped", "passed"] | None = None
+
+    @property
+    def committed(self) -> bool:
+        return self.judgement in (Judgement.STOP_ONLY, Judgement.PASS_ONLY)
+
+    def observe_signal(self, signal: SignalState) -> "YellowResult | None":
+        if self.committed:
+            # 같은 접근로에서 재검출된 트랙이나 신호 색만으로 통과를 추정하지 않는다.
+            if (signal.approach_id, signal.movement) == (
+                self.context.approach_id,
+                self.context.movement,
+            ):
+                if (
+                    self.released is not None
+                    and signal.color == SignalColor.YELLOW
+                    and signal.yellow_event_id is not None
+                    and signal.yellow_event_id != self.event_id
+                ):
+                    return None
+                return self
+            return None
+        if (signal.approach_id, signal.movement, signal.signal_id) != (
+            self.context.approach_id,
+            self.context.movement,
+            self.context.signal_id,
+        ):
+            return None
+        if signal.color == SignalColor.RED:
+            return self if self.red_seen else replace(self, red_seen=True)
+        if signal.color == SignalColor.GREEN or (
+            signal.color == SignalColor.YELLOW
+            and (self.red_seen or signal.yellow_event_id != self.event_id)
+        ):
+            return None
+        return self
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DrivingState:
     """한 세션의 관측·판정·전달 결과를 담은 불변 스냅샷이다.
@@ -133,6 +221,8 @@ class DrivingState:
     decision_version: int = 0
     hardware: HardwareState = field(default_factory=HardwareState)
     perception: PerceptionState = field(default_factory=PerceptionState)
+    intersection: IntersectionPassage = field(default_factory=IntersectionPassage)
+    yellow_result: YellowResult | None = None
     decision: DilemmaZoneDecision | None = None
     notification_delivery: DeliveryReceipt | None = None
     output_delivery: DeliveryReceipt | None = None

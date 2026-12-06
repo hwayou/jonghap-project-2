@@ -8,6 +8,7 @@ from dilemma_zone.application.ports.common.dto import (
     DeliveryReceipt,
     Issue,
     Observation,
+    SignalColor,
 )
 from dilemma_zone.application.ports.evidence.dto import EvidenceRecord
 from dilemma_zone.application.ports.evidence.port import EvidencePort
@@ -17,13 +18,16 @@ from dilemma_zone.application.ports.model_inference.dto import (
     StopLineResult,
     TrafficResult,
 )
+from dilemma_zone.domain.values import Judgement
 
 from .driving_state import (
     DilemmaZoneDecision,
     DrivingState,
     FrameOverlay,
     HardwareState,
+    IntersectionPassage,
     PerceptionState,
+    YellowResult,
 )
 
 
@@ -55,8 +59,24 @@ class DrivingStateStore:
             state = self._state
             if frame.meta.session_id != state.session_id:
                 raise ValueError("camera frame belongs to another session")
+            yellow = state.yellow_result
+            intersection = state.intersection
+            if state.latest_frame is not None:
+                old, new = state.latest_frame.meta, frame.meta
+                if (
+                    old.configuration_id != new.configuration_id
+                    or old.origin != new.origin
+                    or old.calibration_id != new.calibration_id
+                    or old.provider_id != new.provider_id
+                    or old.source_at.clock_id != new.source_at.clock_id
+                    or new.source_at.ns < old.source_at.ns
+                ):
+                    yellow = None
+                    intersection = IntersectionPassage()
             self._state = replace(
                 state,
+                yellow_result=yellow,
+                intersection=intersection,
                 latest_frame=frame,
                 frame_sequence=state.frame_sequence + 1,
                 version=state.version + 1,
@@ -101,13 +121,38 @@ class DrivingStateStore:
         """선택된 속도 공급원의 관측을 저장한다. 센서 수집 회차는 IMU·오류도 함께 게시한다."""
         with self._lock:
             state = self._state
+            yellow = state.yellow_result
+            if (
+                yellow is not None
+                and yellow.released is None
+                and self._stopped(speed, state)
+            ):
+                assert speed is not None
+                at = speed.meta.aligned_at or speed.meta.source_at
+                if at.clock_id == yellow.at.clock_id and at.ns >= yellow.at.ns:
+                    yellow = (
+                        replace(yellow, released="stopped")
+                        if yellow.committed
+                        else None
+                    )
             return self._publish(
                 replace(
                     state,
+                    yellow_result=yellow,
                     speed=speed,
                     hardware=state.hardware if hardware is None else hardware,
                 )
             )
+
+    @staticmethod
+    def _stopped(speed: Observation[float] | None, state: DrivingState) -> bool:
+        return (
+            speed is not None
+            and type(speed.value) in (float, int)
+            and speed.value == 0
+            and not speed.issues
+            and speed.meta.session_id == state.session_id
+        )
 
     def publish_perception(
         self,
@@ -137,9 +182,35 @@ class DrivingStateStore:
                             source=input_frame.meta,
                             size=(input_frame.rgb.width, input_frame.rgb.height),
                         )
+            yellow = s.yellow_result
+            signal = observations.signal
+            if (
+                yellow is not None
+                and signal
+                and signal.value
+                and not signal.issues
+                and signal.meta.session_id == s.session_id
+            ):
+                yellow = yellow.observe_signal(signal.value)
+            tracks = next(
+                (
+                    r.light_tracks
+                    for r in results
+                    if isinstance(r, TrafficResult) and not r.issues
+                ),
+                None,
+            )
+            holding = (
+                yellow is not None and yellow.committed and yellow.released is None
+            )
+            intersection = s.intersection.observe(tracks, fixed_group=holding)
+            if intersection.passed and holding and yellow is not None:
+                yellow = replace(yellow, released="passed")
             self._publish(
                 replace(
                     s,
+                    yellow_result=yellow,
+                    intersection=intersection,
                     perception=PerceptionState(
                         observations=observations,
                         results=results,
@@ -168,8 +239,28 @@ class DrivingStateStore:
                 and old.decided_at.ns > decision.decided_at.ns
             ):
                 return False
+            yellow = s.yellow_result
+            signal = s.perception.observations.signal
+            if (
+                (yellow is None or not yellow.committed)
+                and decision.judgement
+                not in (Judgement.UNDETERMINED, Judgement.OUT_OF_SCOPE)
+                and decision.context
+                and decision.yellow_event_id
+                and signal
+                and signal.value
+                and signal.value.color == SignalColor.YELLOW
+                and not self._stopped(s.speed, s)
+            ):
+                yellow = YellowResult(
+                    decision.context,
+                    decision.yellow_event_id,
+                    decision.judgement,
+                    decision.decided_at,
+                )
             self._state = replace(
                 s,
+                yellow_result=yellow,
                 version=s.version + 1,
                 decision_version=s.decision_version + 1,
                 decision=decision,

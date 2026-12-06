@@ -22,6 +22,7 @@ class ConsoleOutput:
         print(
             json.dumps(
                 {
+                    "intersection_passed": state.intersection.passed,
                     "origin": speed.meta.origin if speed is not None else None,
                     "speed_mps": speed.value if speed is not None else None,
                     "speed_filter": {

@@ -835,6 +835,49 @@ class ApplicationTests(unittest.TestCase):
             [NotificationIntent.WARNING, NotificationIntent.CLEAR],
         )
 
+    def test_first_yellow_releases_only_after_all_tracked_lights_disappear_for_one_second(
+        self,
+    ):
+        from dilemma_zone.application.ports.model_inference.dto import (
+            LightTracks,
+            TrafficResult,
+        )
+
+        self.assertEqual(self.decide(), Judgement.STOP_ONLY)
+        obs = self.store.snapshot().perception.observations
+
+        def detect(sequence, ns, visible, *, failed=False):
+            at = TimePoint(clock_id="video", ns=ns)
+            result = TrafficResult(
+                model_id="traffic",
+                model_version="test",
+                input_sequence=sequence,
+                frame_id=f"frame-{sequence}",
+                input_at=at,
+                observations=obs,
+                detections=(),
+                light_tracks=LightTracks(at, frozenset(visible), frozenset(visible)),
+            )
+            self.store.publish_perception(
+                obs, () if failed else (result,), sequence, ()
+            )
+            return present(self.store.snapshot().yellow_result).released
+
+        self.assertIsNone(detect(2, 0, [1, 2]))
+        self.assertIsNone(detect(3, 2_000_000_000, [2]))
+        self.assertIsNone(detect(4, 2_100_000_000, [3]))
+        self.assertIsNone(detect(5, 3_099_999_999, [3]))
+        self.assertIsNone(detect(6, 3_100_000_000, [1, 3]))
+        self.assertIsNone(detect(7, 4_000_000_000, [3]))
+        self.assertIsNone(detect(8, 4_500_000_000, [], failed=True))
+        self.assertIsNone(detect(9, 5_000_000_000, [3]))
+        self.assertIsNone(detect(10, 5_999_999_999, [3]))
+        self.assertEqual(detect(11, 6_000_000_000, [3]), "passed")
+        self.decider.decide()
+        self.assertEqual(
+            present(self.store.snapshot().yellow_result).released, "passed"
+        )
+
     def test_recovery_within_injected_window(self) -> None:
         """복구 기한의 마지막 시각에 누락된 관측이 돌아오면 판정을 재개한다(DZ-AT-10)."""
         original = self.sources.current

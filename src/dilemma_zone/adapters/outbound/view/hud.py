@@ -168,6 +168,8 @@ class StatusPanel:
     can_stop: bool | None
     can_pass: bool | None
     blockers: tuple[str, ...]
+    yellow_result_age: str | None = None
+    intersection_passed: bool = False
     scope_note: str = ""
     historical: tuple[InputRow, ...] = ()
     settings: tuple[str, ...] = ()
@@ -258,8 +260,44 @@ class StatusPanel:
                     settings += (
                         f"Yellow remaining: {decision.request.yellow_remaining_s:.2f} s",
                     )
+        yellow = state.yellow_result
+        # 재계산 사이의 짧은 대기, 황색 종료, 적색 전환에는 출처를 표시해 이전 결과를 보여준다.
+        # 실제 UNKNOWN 판정은 황색 중에 계속 표시한다.
+        show_previous = False
+        if yellow and decision and decision.yellow_event_id == yellow.event_id:
+            pending = (
+                current is None
+                and decision.judgement == yellow.judgement
+                and now.clock_id == decision.valid_until.clock_id
+                and decision.decided_at.ns <= now.ns <= decision.valid_until.ns
+            )
+            show_previous = pending or bool(diag and diag.scope_exit == "yellow_ended")
+        judgement = current.judgement if current else None
+        held_age = None
+        passed = state.intersection.passed
+        if passed:
+            judgement = Judgement.OUT_OF_SCOPE
+            scope_note = "Tracked lights absent for 1 s"
+        elif (
+            yellow
+            and yellow.released is not None
+            and decision
+            and decision.yellow_event_id == yellow.event_id
+        ):
+            # 종료된 사건은 다음 판정 작업이 끝날 때까지도 다시 표시하지 않는다.
+            judgement = Judgement.OUT_OF_SCOPE
+            scope_note = "Vehicle stopped" if yellow.released == "stopped" else "Intersection passed"
+        elif (
+            yellow
+            and yellow.released is None
+            and (yellow.committed or yellow.red_seen or show_previous)
+        ):
+            judgement = yellow.judgement
+            held_age = elapsed(yellow.at, now)
         return cls(
-            judgement=current.judgement if current else None,
+            judgement=judgement,
+            yellow_result_age=held_age,
+            intersection_passed=passed,
             live=live,
             last=decision.judgement if decision else None,
             last_age=elapsed(decision.decided_at, now) if decision else "",
@@ -280,11 +318,19 @@ class StatusPanel:
         )
         left = HUD_X + 16
         panel(image, HUD_X, 20, HUD_W, 108, color)
-        label(image, "DECISION", (left, 46), 0.52, MUTED)
+        heading = "DECISION"
+        if self.intersection_passed:
+            heading, status = "INTERSECTION", "PASSED"
+        if self.yellow_result_age is not None:
+            heading = f"YELLOW RESULT   {self.yellow_result_age} ago"
+        label(image, heading, (left, 46), 0.52, MUTED)
         label(image, status, (left - 1, 104), 1.62, color, 3)
 
         panel(image, HUD_X, LAST_TOP, HUD_W, LAST_BOTTOM - LAST_TOP, MUTED)
-        label(image, "LAST DECISION", (left, 164), 0.52, WHITE, 2)
+        caption = (
+            "LATEST CHECK" if self.yellow_result_age is not None else "LAST DECISION"
+        )
+        label(image, caption, (left, 164), 0.52, WHITE, 2)
         last_text = VERDICTS[self.last][0] if self.last is not None else "--"
         last_text += f"  {self.last_age} ago" if self.last_age else ""
         fitted(image, last_text, left + 151, 164, 165, 0.43, MUTED)
@@ -307,7 +353,7 @@ class StatusPanel:
         if not reasons:
             if self.last is None:
                 reasons = ("Awaiting first decision",)
-            elif self.last == Judgement.OUT_OF_SCOPE:
+            elif self.scope_note or self.last == Judgement.OUT_OF_SCOPE:
                 reasons = (self.scope_note or "Outside judgement scope",)
             else:
                 reasons = ("No blocking issue reported",)
