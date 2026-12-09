@@ -1,4 +1,5 @@
 import io
+import os
 import unittest
 from contextlib import ExitStack, redirect_stdout
 from pathlib import Path
@@ -15,8 +16,25 @@ SIMULATION = Path(__file__).parent / "fixtures/simulation.toml"
 
 
 class RunConfigTests(unittest.TestCase):
+    def test_single_config_selects_desktop_and_board_modes(self):
+        config_path = SIMULATION.parents[2] / "config.toml"
+        with patch.dict(os.environ, {"DILEMMA_BOARD_RUN": "0"}):
+            desktop = read_settings(config_path)
+        self.assertEqual(desktop.view.mode, "window")
+        self.assertFalse(desktop.run.background)
+        self.assertTrue((desktop.config_dir / desktop.adapters.camera).is_file())
+        self.assertIn("speed", desktop.model_paths)
+        with patch.dict(os.environ, {"DILEMMA_BOARD_RUN": "1"}):
+            board = read_settings(config_path)
+        self.assertEqual(board.view.backend, "kms")
+        self.assertEqual(board.view.display_index, desktop.view.display_index)
+        self.assertTrue(board.adapters.speed.endswith("/imu_only.py"))
+        self.assertNotIn("speed", board.model_paths)
+        self.assertEqual(board.model_paths["traffic"], desktop.model_paths["traffic"])
+        self.assertEqual(board.adapter_options["traffic"]["input_crop_origin"], [240, 104])
+
     def test_on_off_and_camera_defaults(self):
-        cfg = read_settings(SIMULATION.parents[2] / "config.toml")
+        cfg = read_settings(SIMULATION.parents[2] / "config.toml", board=True)
         self.assertTrue(cfg.run.background)
         self.assertTrue(cfg.logging.enabled)
         self.assertTrue(cfg.logging.road_test)

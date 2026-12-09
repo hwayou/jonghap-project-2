@@ -1,88 +1,38 @@
-# ./run 기본 설정 · TDA4VM SK / RealSense D435i / HDMI
-[logging]
-enabled = true                  # false: 실행 폴더와 주행 로그를 생성하지 않음
-path = "output/drives"
-road_test = true                # 실카메라: true 실차 시험, false 정차 점검. MP4는 항상 replay
-full_imu = false                # false: 첫 실차 주행 전체·이후 사건 구간, true: 매번 전체
-
-[run]
-background = true               # SSH를 닫아도 실행. ./run stop으로 종료
-fps = 15                        # 앱의 카메라 조회 주기 (Hz)
-sync = false
-stats = true
-
+# ./run 기본 설정. TDA4VM SK에서는 아래 board 설정을 덮어쓴다.
 [adapters]
-camera = "src/dilemma_zone/adapters/outbound/camera/realsense.py"
+camera = "fixtures/video/sample01.mp4"
 clock = "src/dilemma_zone/adapters/outbound/clock/monotonic.py"
-speed = "src/dilemma_zone/adapters/outbound/speed/imu_only.py"
+speed = "src/dilemma_zone/adapters/outbound/speed/onnx.py"
 deceleration = "src/dilemma_zone/adapters/outbound/deceleration/fixed.py"
-
-traffic = "src/dilemma_zone/adapters/outbound/model_inference/traffic/tidl.py"
-stopline = "src/dilemma_zone/adapters/outbound/model_inference/stopline/tidl.py"
+traffic = "src/dilemma_zone/adapters/outbound/model_inference/traffic/onnx.py"
+stopline = "src/dilemma_zone/adapters/outbound/model_inference/stopline/onnx.py"
 algorithm = "src/dilemma_zone/adapters/outbound/dilemma_zone_conditions/kinematic.py"
-
 notification = "src/dilemma_zone/adapters/outbound/notification/discard.py"
 output = "src/dilemma_zone/adapters/outbound/output/console.py"
 evidence = "src/dilemma_zone/adapters/outbound/evidence/drive_log.py"
 
-[adapter_options.camera]
-rotate_180 = true
-depth_enabled = false
-color_width = 1920
-color_height = 1080
-depth_width = 640
-depth_height = 360
-width = 1440
-height = 810
-fps = 15
-
-[adapter_options.speed]
-forward_axis = "z"
-accel_filter_tau_s = 0.15
-quiet_accel_mps2 = 0.15
-initial_calibration_s = 1.0
-stationary_hold_s = 5.0
-max_imu_gap_s = 0.25
-
-[adapter_options.traffic]
-intra_op_num_threads = 1
-input_crop_origin = [240, 104]
-
-[adapter_options.stopline]
-intra_op_num_threads = 1
-
 [models]
-# 영상 속도 어댑터용 가중치 경로. 속도 공급원은 [adapters].speed에서 선택한다.
-speed = ""
+speed = "models/speed/model/nuimages-l1-j721e.onnx"
 traffic = "models/traffic/model/traffic_v2_yolox_nano_lite_960x416.onnx"
 stopline = "models/stopline/model/stopline71621_mnv2_deeplabv3lite_960x416.onnx"
 
-[application]
-cpu_quota_percent = 75
-session_id = "driving-session"
-inference_worker_nice = 0
+[logging]
+enabled = false
+path = "output/drives"
 
-# 직진 대상 신호등 선택·추적에 사용하는 공통 설정.
+[application]
+session_id = "driving-session"
+
 [signal_target]
 signal_roi = [0.48, 0.24, 0.53, 0.50]
 signal_hold_s = 0.4
 
-# 영상 재생에서 사용하던 초기 추정값. 실차 장착 상태와 신호 시간에 맞춰 조정한다.
-[live_approach]
-lane_x = [0.42, 0.60]
-horizon_y = 0.546
-height_times_focal_m_px = 1750.0
-front_offset_m = 1.3
-yellow_duration_s = 3.0
-
 [view]
-mode = "display"
-backend = "kms"
+mode = "window"
 display_index = 0
 
 [clock]
 id = "board-monotonic"
-# 시계 팩터리에 전달할 초기 시각(나노초).
 ns = 2_000_000_000
 
 [buffer]
@@ -105,4 +55,63 @@ time_margin_s = 0.2
 distance_margin_m = 1.0
 
 [delivery]
-# repeat_interval_ns를 생략하면 직전에 성공한 알림과 내용이 같을 때 전달을 건너뛴다.
+
+# TDA4VM SK · RealSense D435i · HDMI HUD
+[board.adapters]
+camera = "src/dilemma_zone/adapters/outbound/camera/realsense.py"
+speed = "src/dilemma_zone/adapters/outbound/speed/imu_only.py"
+traffic = "src/dilemma_zone/adapters/outbound/model_inference/traffic/tidl.py"
+stopline = "src/dilemma_zone/adapters/outbound/model_inference/stopline/tidl.py"
+
+[board.models]
+speed = ""
+
+[board.run]
+background = true
+fps = 15
+stats = true
+
+[board.logging]
+enabled = true
+road_test = true
+
+[board.view]
+mode = "display"
+backend = "kms"
+
+[board.application]
+cpu_quota_percent = 75
+inference_worker_nice = 0
+
+[board.adapter_options.camera]
+rotate_180 = true
+depth_enabled = false
+color_width = 1920
+color_height = 1080
+depth_width = 640
+depth_height = 360
+width = 1440
+height = 810
+fps = 15
+
+[board.adapter_options.speed]
+forward_axis = "z"
+accel_filter_tau_s = 0.15
+quiet_accel_mps2 = 0.15
+initial_calibration_s = 1.0
+stationary_hold_s = 5.0
+max_imu_gap_s = 0.25
+
+[board.adapter_options.traffic]
+intra_op_num_threads = 1
+input_crop_origin = [240, 104]
+
+[board.adapter_options.stopline]
+intra_op_num_threads = 1
+
+[board.live_approach]
+lane_x = [0.42, 0.60]
+horizon_y = 0.546
+height_times_focal_m_px = 1750.0
+front_offset_m = 1.3
+yellow_duration_s = 3.0

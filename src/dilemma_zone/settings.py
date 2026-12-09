@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields
 from enum import StrEnum
 from math import isfinite
+from os import getenv
 from pathlib import Path
 from typing import cast
 
@@ -235,10 +236,25 @@ def _approach_settings(
     )
 
 
-def read_settings(path: Path | None = None) -> Settings:
+def _merge_settings(
+    defaults: Mapping[str, object], overrides: Mapping[str, object]
+) -> dict[str, object]:
+    merged = dict(defaults)
+    for name, value in overrides.items():
+        if isinstance(defaults.get(name), dict) and isinstance(value, dict):
+            value = _merge_settings(_section(defaults, name), _section(overrides, name))
+        merged[name] = value
+    return merged
+
+
+def read_settings(path: Path | None = None, *, board: bool | None = None) -> Settings:
     """지정한 TOML 파일을 읽는다. 경로를 생략하면 현재 디렉터리의 config.toml을 읽는다."""
     config_path = DEFAULT_CONFIG_PATH if path is None else path
     data: Mapping[str, object] = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    if board is None:
+        board = getenv("DILEMMA_BOARD_RUN") == "1"
+    if board and "board" in data:
+        data = _merge_settings(data, _section(data, "board"))
     app = _section(data, "application")
     run = _section(data, "run") if "run" in data else {}
     logging = _section(data, "logging") if "logging" in data else {}
