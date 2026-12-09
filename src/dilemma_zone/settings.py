@@ -56,8 +56,8 @@ class ViewSettings:
     backend: str = "sdl"
 
     def __post_init__(self) -> None:
-        if self.backend not in {"auto", "sdl", "kms"}:
-            raise ValueError("view.backend must be auto, sdl or kms")
+        if self.backend not in {"sdl", "kms"}:
+            raise ValueError("view.backend must be sdl or kms")
         if self.backend == "kms" and self.mode != ViewMode.DISPLAY:
             raise ValueError("view.backend=kms requires display mode")
         if type(self.display_index) is not int or self.display_index < 0:

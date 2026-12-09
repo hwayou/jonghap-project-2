@@ -98,7 +98,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.sync is None:
             args.sync = settings.run.sync
         if args.stats is None:
-            args.stats = settings.run.stats or False
+            args.stats = bool(settings.run.stats)
         quota = settings.cpu_quota_percent
         if quota is not None and os.environ.pop("_DILEMMA_CPU_SCOPE", None) != "1":
             command = [
@@ -164,17 +164,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 from .adapters.outbound.view.hud_display import open_display
                 from .adapters.outbound.view.kms_display import open_kms_display
 
-                kms = settings.view.backend == "kms" or (
-                    settings.view.backend == "auto"
-                    and os.environ.get("DILEMMA_BOARD_RUN") == "1"
-                    and not any(
-                        os.environ.get(name)
-                        for name in ("DISPLAY", "WAYLAND_DISPLAY", "SDL_VIDEODRIVER")
-                    )
-                )
                 with (
                     open_kms_display(settings, adapters.clock, adapters.models)
-                    if kms
+                    if settings.view.backend == "kms"
                     else open_display(settings, adapters.clock, adapters.models)
                 ) as display:
                     run_visual(

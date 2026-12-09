@@ -16,23 +16,26 @@ SIMULATION = Path(__file__).parent / "fixtures/simulation.toml"
 
 
 class RunConfigTests(unittest.TestCase):
-    def test_single_config_has_same_settings_on_desktop_and_board(self):
+    def test_shared_config_selects_board_environment(self):
         config_path = SIMULATION.parents[2] / "config.toml"
         with patch.dict(os.environ, {"DILEMMA_BOARD_RUN": "0"}):
-            desktop = read_settings(config_path)
-        self.assertEqual(desktop.view.mode, "window")
-        self.assertFalse(desktop.run.background)
-        self.assertTrue((desktop.config_dir / desktop.adapters.camera).is_file())
-        self.assertIn("speed", desktop.model_paths)
+            config = read_settings(config_path)
+        self.assertEqual(config.view.mode, "display")
+        self.assertEqual(config.view.backend, "kms")
+        self.assertTrue(config.run.background)
+        self.assertEqual(config.run.fps, 15)
+        self.assertTrue(config.adapters.camera.endswith("/camera/realsense.py"))
+        self.assertTrue(config.adapters.speed.endswith("/speed/imu_only.py"))
+        self.assertTrue(config.adapters.traffic.endswith("/traffic/tidl.py"))
+        self.assertTrue(config.adapters.stopline.endswith("/stopline/tidl.py"))
+        self.assertNotIn("speed", config.model_paths)
         with patch.dict(os.environ, {"DILEMMA_BOARD_RUN": "1"}):
-            board = read_settings(config_path)
-        self.assertEqual(board, desktop)
+            self.assertEqual(read_settings(config_path), config)
 
     def test_logging_defaults_and_explicit_disable(self):
         cfg = read_settings(SIMULATION.parents[2] / "config.toml")
-        self.assertFalse(cfg.run.background)
-        self.assertFalse(cfg.logging.enabled)
-        self.assertFalse(cfg.logging.road_test)
+        self.assertTrue(cfg.logging.enabled)
+        self.assertTrue(cfg.logging.road_test)
         self.assertEqual(cfg.logging.path, "output/drives")
         with TemporaryDirectory() as folder, ExitStack() as resources:
             path = Path(folder) / "config.toml"
