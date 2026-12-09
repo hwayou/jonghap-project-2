@@ -1,0 +1,7 @@
+numGraphNodes=37
+0:subGraphName=subgraph_0
+0:numInputs=7
+0:numOutputs=2
+0:inputIdx=9,12,15,18,28,31,34
+0:inDataNames=g,f,e,d,c,b,a
+0:outDataNames=means,features

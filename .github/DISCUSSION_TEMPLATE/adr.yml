@@ -1,0 +1,48 @@
+title: "ADR 000: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        하나의 기술 결정을 기록합니다. 제목은 결정할 주제가 드러나도록 번호와 함께 짧게 작성합니다.
+        본문은 자유로운 문장형태로 작성하되, 작성자의 사고흐름·의사결정 과정이 투명하게 드러나도록 가능한 상세히 작성합니다.
+        결정과 결과 작성은 Proposed(제안)단계에서 필수는 아닙니다.
+  - type: dropdown
+    id: status
+    attributes:
+      label: 상태 (Status)
+      description: Proposed(제안), Accepted(채택), Rejected(기각), Deprecated(사용 중단), Superseded(새 ADR로 대체).
+      options:
+        - Proposed
+        - Accepted
+        - Rejected
+        - Deprecated
+        - Superseded
+      default: 0
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 맥락 (Context)
+      description: 현재 상황, 해결할 문제, 제약과 상충하는 요구를 설명합니다. 검토한 대안과 관련 자료도 필요한 경우 함께 적습니다.
+    validations:
+      required: true
+  - type: textarea
+    id: decision
+    attributes:
+      label: 결정 (Decision)
+      description: 무엇을 선택하고 왜 선택하는지 설명합니다. 제안이 기각되었다면 그 이유를 기록합니다.
+      placeholder: |
+        최종 결정은 ... 입니다.
+        - 근거1:
+        - 근거2:
+        - 근거3:
+    validations:
+      required: false
+  - type: textarea
+    id: consequences
+    attributes:
+      label: 결과 (Consequences)
+      description: 결정 이후 예상되는 긍정적·부정적·중립적 영향과 필요한 후속 작업을 기록합니다.
+    validations:
+      required: false

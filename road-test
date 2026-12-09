@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -eu
+cd -- "$(dirname -- "$0")"
+export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
+python_bin=${DILEMMA_PYTHON:-"$PWD/.venv/bin/python"}
+if [[ ! -x "$python_bin" ]]; then python_bin=python3; fi
+exec "$python_bin" -B -m dilemma_zone.drive_cli "$@"

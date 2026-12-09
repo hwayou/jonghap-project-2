@@ -3,12 +3,24 @@
 .env.*
 !.env.example
 !.env.*.example
+/*.local.toml
+/.local-models/
+/.venv/
+__pycache__/
+*.egg-info/
+/build/
+/src/dilemma_zone/_neon*.so
+/output/
+/fixtures/video/sample01_1440x810_15fps.mp4
 
 # Local editor and agent state
 .idea/
 .vscode/
 .agents/
 .codex/
+
+# Local issue and pull request drafts
+/.drafts/
 
 # Operating system files
 .DS_Store
