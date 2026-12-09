@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dilemma-zone"
-version = "0.1.0"
+version = "1.0.0"
 description = "Dilemma-zone application core with replaceable observation and algorithm ports"
 requires-python = ">=3.12"
 dependencies = []
