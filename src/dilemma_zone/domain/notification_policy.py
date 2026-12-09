@@ -6,9 +6,8 @@ class NotificationPolicy:
 
     def decide(self, judgement: Judgement) -> NotificationIntent:
         return {
-            Judgement.STOP_ONLY: NotificationIntent.WARNING,
-            Judgement.PASS_ONLY: NotificationIntent.CLEAR,
-            Judgement.BOTH: NotificationIntent.CLEAR,
+            Judgement.STOP: NotificationIntent.WARNING,
+            Judgement.GO: NotificationIntent.CLEAR,
             Judgement.NEITHER: NotificationIntent.WARNING,
             Judgement.UNDETERMINED: NotificationIntent.UNDETERMINED,
             Judgement.OUT_OF_SCOPE: NotificationIntent.CLEAR,

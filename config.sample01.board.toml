@@ -11,7 +11,10 @@ algorithm = "src/dilemma_zone/adapters/outbound/dilemma_zone_conditions/kinemati
 
 notification = "src/dilemma_zone/adapters/outbound/notification/discard.py"
 output = "src/dilemma_zone/adapters/outbound/output/console.py"
-evidence = "src/dilemma_zone/adapters/outbound/evidence/none.py"
+evidence = "src/dilemma_zone/adapters/outbound/evidence/drive_log.py"
+
+[adapter_options.evidence]
+path = "output/drives"
 
 [adapter_options.speed]
 visual_adapter = "src/dilemma_zone/adapters/outbound/speed/temporal_tidl.py"
@@ -25,14 +28,14 @@ input_crop_origin = [240, 104]
 intra_op_num_threads = 1
 
 [models]
-# ONNX 경로를 지정하면 영상 속도를 추정한다. 빈 문자열이면 센서 속도를 조회한다.
+# 영상 속도 어댑터용 가중치 경로. 속도 공급원은 [adapters].speed에서 선택한다.
 speed = "models/speed/temporal/model/flexinet-stages.onnx"
 traffic = "models/traffic/model/traffic_v2_yolox_nano_lite_960x416.onnx"
 stopline = "models/stopline/model/stopline71621_mnv2_deeplabv3lite_960x416.onnx"
 
 [application]
+cpu_quota_percent = 75
 session_id = "driving-session"
-imu_enabled = false
 inference_worker_nice = 0
 
 # 직진 대상 신호등 선택·추적에 사용하는 공통 설정.
@@ -52,9 +55,7 @@ ns = 2_000_000_000
 
 [buffer]
 max_frames = 8
-max_imu_samples = 64
 max_in_flight = 1
-imu_window_ns = 100_000_000
 
 [validation]
 max_age_ns = 5_000_000_000

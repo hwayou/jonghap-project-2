@@ -117,12 +117,15 @@ class ObservationMeta:
     confidence: float | None = None
     configuration_id: str | None = None
     calibration_id: str | None = None
+    lookahead_ns: int = 0
 
     def __post_init__(self) -> None:
         if not all(
             (self.session_id.strip(), self.record_id.strip(), self.provider_id.strip())
         ):
             raise ValueError("observation requires session, record and provider IDs")
+        if type(self.lookahead_ns) is not int or self.lookahead_ns < 0:
+            raise ValueError("observation lookahead must be nonnegative integer nanoseconds")
         if self.confidence is not None and (
             not isfinite(self.confidence) or not 0 <= self.confidence <= 1
         ):

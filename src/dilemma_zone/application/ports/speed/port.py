@@ -2,12 +2,7 @@
 
 from typing import Protocol, runtime_checkable
 
-from dilemma_zone.application.ports.camera.dto import CameraFrame
 from dilemma_zone.application.ports.common.dto import Observation
-from dilemma_zone.application.ports.speed.dto import (
-    SpeedEstimationInput,
-    SpeedWindowSpec,
-)
 
 
 @runtime_checkable
@@ -23,24 +18,3 @@ class ReadSpeedObservationPort(Protocol):
     """
 
     def read_speed(self) -> Observation[float] | None: ...
-
-
-@runtime_checkable
-class EstimateSpeedPort(Protocol):
-    """촬영 구간을 받아 가운데 프레임 시각의 자차 속력(m/s)을 추정한다."""
-
-    @property
-    def window(self) -> SpeedWindowSpec: ...
-
-    def estimate_speed(self, request: SpeedEstimationInput) -> Observation[float]: ...
-
-
-@runtime_checkable
-class MotionAidedSpeedPort(EstimateSpeedPort, Protocol):
-    """캡처 시점마다 IMU로 전파하고, 늦은 영상 관측은 기준 프레임에 반영한다."""
-
-    def predict(self, frame: CameraFrame) -> Observation[float] | None: ...
-
-    def correct(
-        self, anchor: Observation[float], reference: CameraFrame
-    ) -> Observation[float] | None: ...

@@ -12,22 +12,18 @@ from dilemma_zone.application.ports.common.dto import (
     SignalTiming,
     TimePoint,
 )
-from dilemma_zone.application.ports.imu.dto import ImuSample
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ModelInput:
-    """모든 모델에 공통으로 전달할 카메라 프레임 하나와 IMU 표본을 묶는다.
+    """모든 모델에 공통으로 전달할 프레임과 속도 관측을 묶는다.
 
-    sequence는 버퍼가 1부터 매기는 입력 순번이다. IMU를 사용하면 imu_samples에
-    프레임 촬영 시각까지의 조회 구간에서 얻은 표본이 하나 이상 들어간다.
-    IMU를 끄면 imu_samples는 빈 튜플이다. speed는 워커에 입력을 제출할 때의 속도
+    sequence는 버퍼가 1부터 매기는 입력 순번이다. speed는 워커에 입력을 제출할 때의 속도
     관측이다. 도달시간 계산에는 기준 시각이 맞는 표본만 사용할 수 있다.
     """
 
     sequence: int
     frame: CameraFrame
-    imu_samples: tuple[ImuSample, ...]
     speed: Observation[float] | None = None
 
 

@@ -8,10 +8,10 @@ from simulation_fixtures import ManualClock, SyntheticCamera
 
 from dilemma_zone.adapter_factory import build_adapters
 from dilemma_zone.adapter_plugins import AdapterContext
+from dilemma_zone.adapters.outbound.accelerometer import Vector3
 from dilemma_zone.adapters.outbound.camera._accelerometer import RealSenseAccelerometer
 from dilemma_zone.adapters.outbound.speed.visual_imu import VisualImuSpeed
 from dilemma_zone.application.ports.common.dto import Observation, TimePoint
-from dilemma_zone.application.ports.imu.dto import Vector3
 from dilemma_zone.application.ports.speed.dto import CenterFrameSpeed, SpeedWindowSpec
 from dilemma_zone.bootstrap import build_application
 from dilemma_zone.settings import read_settings
@@ -138,6 +138,30 @@ class VisualImuTests(unittest.TestCase):
         _, stale = self.tick(2000, 0)
         self.assertEqual(stale.issues[0].code, "expired_input")
         self.assertGreater(stale.variance_m2_s2, prediction.variance_m2_s2)
+
+    def test_longer_anchor_limit_requires_continuous_imu_and_still_expires(self):
+        for drop in (True, False):
+            with self.subTest(drop=drop):
+                self.adapter = VisualImuSpeed(
+                    Mock(), self.reader, self.clock, forward_axis="z", rest_accel_mps2=0,
+                    max_gap_s=0.15, max_anchor_age_s=1, max_imu_anchor_age_s=2,
+                )
+                ref, _ = self.tick(0, 1)
+                self.adapter.correct(self.anchor(ref, 5), ref)
+                for ms in range(100, 2001, 100):
+                    if drop and ms == 1800:
+                        continue
+                    _, prediction = self.tick(ms, 1)
+                if drop:
+                    self.assertEqual(prediction.meta.provider_id, "visual-kalman-speed")
+                    self.assertEqual(prediction.issues[0].code, "expired_input")
+                else:
+                    self.assertEqual(prediction.meta.provider_id, "visual-imu-speed")
+                    self.assertFalse(prediction.issues)
+                    self.assertGreater(prediction.value, 6)
+                for ms in range(2100, 3001, 100):
+                    _, expired = self.tick(ms, 1)
+                self.assertEqual(expired.issues[0].code, "expired_input")
 
     def test_stationary_bias_axis_and_nonnegative_speed(self):
         self.adapter = VisualImuSpeed(

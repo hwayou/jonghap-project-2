@@ -6,12 +6,10 @@ from pathlib import Path
 from typing import Any
 
 from dilemma_zone.adapter_plugins import AdapterContext
-from dilemma_zone.application.ports.speed.port import (
-    EstimateSpeedPort,
-    ReadSpeedObservationPort,
-)
+from dilemma_zone.application.ports.speed.port import ReadSpeedObservationPort
 
 from ._flexinet import FlexiNetSpeed
+from ._window import WindowSpeedReader
 from .onnx import UnavailableSpeed
 
 
@@ -26,7 +24,8 @@ class TemporalStages:
         observed = {i.name: list(i.shape) for i in session.get_inputs()}
         if observed != {key: [1, size, 64, 64] for key, size in channels.items()}:
             raise ValueError("unexpected FlexiNet temporal stage inputs")
-        if {o.name: list(o.shape) for o in session.get_outputs()} != {
+        output_shapes = {o.name: list(o.shape) for o in session.get_outputs()}
+        if output_shapes != {
             "features": [1, 864, 64, 64],
             "means": [1, 768, 1, 1],
         }:
@@ -35,6 +34,18 @@ class TemporalStages:
             self.inputs[name] = self.np.zeros(shape, self.np.float32)
         with self.np.load(weights, allow_pickle=False) as head:
             self.head = dict(head)
+        # 과거 출력의 뷰는 최대 5틱 뒤의 게이트에서 다시 읽는다.
+        # 8개 슬롯을 순환해 다음 실행이 아직 필요한 특성을 덮어쓰지 않게 한다.
+        self.output_slots = []
+        for _ in range(8):
+            binding = session.io_binding()
+            for name, array in self.inputs.items():
+                binding.bind_cpu_input(name, array)
+            features = self.np.empty(output_shapes["features"], self.np.float32)
+            means = self.np.empty(output_shapes["means"], self.np.float32)
+            for name, array in (("features", features), ("means", means)):
+                binding.bind_output(name, "cpu", 0, array.dtype, array.shape, array.ctypes.data)
+            self.output_slots.append((binding, features, means))
 
     def predict(self, tensor: Any) -> Any:
         np = self.np
@@ -80,7 +91,8 @@ class TemporalStages:
             if 0 <= gate_t < 13:
                 self.inputs["g"][0, :256] = history["spatial"].pop(gate_t)
                 self.inputs["g"][0, 256:] = history["f"].pop(gate_t)[:, None, None]
-            features, means = self.session.run(["features", "means"], self.inputs)
+            binding, features, means = self.output_slots[tick % len(self.output_slots)]
+            self.session.run_with_iobinding(binding)
             parts = np.split(features[0], (32, 96, 224, 480, 672))
             for (name, delay), part in zip(outputs, parts, strict=True):
                 if 0 <= tick - delay < 13:
@@ -107,7 +119,7 @@ class TemporalFlexiNet(FlexiNetSpeed):
         return TemporalStages(session, path.with_suffix(".npz")).predict
 
 
-def build(context: AdapterContext) -> EstimateSpeedPort | ReadSpeedObservationPort:
+def build(context: AdapterContext) -> ReadSpeedObservationPort:
     if context.model_id is None:
         return UnavailableSpeed()
-    return TemporalFlexiNet(context, backend="tidl")
+    return WindowSpeedReader(TemporalFlexiNet(context, backend="tidl"), context)

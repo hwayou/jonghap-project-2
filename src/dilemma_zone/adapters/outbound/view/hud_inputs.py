@@ -190,6 +190,8 @@ def input_rows(
                 name = "SPEED KF"
             elif observation.meta.provider_id == "visual-imu-speed":
                 name = "SPEED KF+IMU"
+            elif observation.meta.provider_id == "imu-speed":
+                name = "SPEED IMU"
         return InputRow(
             name,
             text,

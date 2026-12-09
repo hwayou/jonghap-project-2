@@ -57,7 +57,7 @@ def request(n: int, *, sequence: int | None = None) -> ModelInput:
         ),
     )
     return ModelInput(
-        sequence=n if sequence is None else sequence, frame=frame, imu_samples=()
+        sequence=n if sequence is None else sequence, frame=frame
     )
 
 

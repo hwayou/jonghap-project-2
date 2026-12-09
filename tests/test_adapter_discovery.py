@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from dilemma_zone.adapter_factory import build_adapters
 from dilemma_zone.adapter_plugins import available_adapters, load_adapter_factory
-from dilemma_zone.adapters.outbound import imu
+from dilemma_zone.adapters.outbound import camera
 from dilemma_zone.adapters.outbound.clock._replay import ReplayFrameClock
 from dilemma_zone.settings import read_settings
 
@@ -22,7 +22,7 @@ class AdapterDiscoveryTests(unittest.TestCase):
     ) -> None:
         group = "dilemma_zone.adapters"
         plugins = (
-            EntryPoint(name="imu.board", value="vendor:build", group=group),
+            EntryPoint(name="camera.board", value="vendor:build", group=group),
             EntryPoint(name="model_1.vendor", value="vendor:model", group=group),
         )
         with (
@@ -33,13 +33,13 @@ class AdapterDiscoveryTests(unittest.TestCase):
                 "raise AssertionError('module imported during discovery')"
             )
             (Path(folder) / "_driver.py").touch()
-            with patch.object(imu, "__path__", [folder]):
+            with patch.object(camera, "__path__", [folder]):
                 self.assertEqual(
-                    available_adapters("imu", config_dir=Path(folder)),
+                    available_adapters("camera", config_dir=Path(folder)),
                     ("board", "example.py"),
                 )
             traffic = relpath(
-                Path(imu.__path__[0]).parent / "model_inference/traffic/onnx.py"
+                Path(camera.__path__[0]).parent / "model_inference/traffic/onnx.py"
             )
             self.assertIn(traffic, available_adapters("traffic"))
             self.assertIn("vendor", available_adapters("traffic"))
@@ -87,7 +87,7 @@ class AdapterDiscoveryTests(unittest.TestCase):
             ):
                 with self.subTest(role=role, old=old):
                     selector = f"{prefix}{module}"
-                    file = Path(imu.__path__[0]).parent / (
+                    file = Path(camera.__path__[0]).parent / (
                         module.replace(".", "/") + ".py"
                     )
                     config_dir = Path(__file__).parent / "fixtures"
@@ -208,23 +208,23 @@ class AdapterDiscoveryTests(unittest.TestCase):
         external.__dict__.update(build=default_factory, custom=custom_factory)
         group = "dilemma_zone.adapters"
         entry = EntryPoint(
-            name="imu.board_driver", value="board_driver:custom", group=group
+            name="camera.board_driver", value="board_driver:custom", group=group
         )
         with patch.dict(
             sys.modules, {"board_driver": external, "vendor.sensor": external}
         ):
             with patch("dilemma_zone.adapter_plugins.entry_points", return_value=()):
                 for name in ("board_driver", "vendor.sensor"):
-                    self.assertIs(load_adapter_factory("imu", name), default_factory)
+                    self.assertIs(load_adapter_factory("camera", name), default_factory)
                     self.assertIs(
-                        load_adapter_factory("imu", name + ":custom"), custom_factory
+                        load_adapter_factory("camera", name + ":custom"), custom_factory
                     )
                 del external.__dict__["build"]
                 with self.assertRaisesRegex(TypeError, "build"):
-                    load_adapter_factory("imu", "board_driver")
+                    load_adapter_factory("camera", "board_driver")
             with patch(
                 "dilemma_zone.adapter_plugins.entry_points", return_value=(entry,)
             ):
                 self.assertIs(
-                    load_adapter_factory("imu", "board_driver"), custom_factory
+                    load_adapter_factory("camera", "board_driver"), custom_factory
                 )

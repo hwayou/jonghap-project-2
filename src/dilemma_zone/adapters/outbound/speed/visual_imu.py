@@ -6,6 +6,7 @@ from dataclasses import replace
 from math import hypot, isfinite
 
 from dilemma_zone.adapter_plugins import AdapterContext, load_adapter_factory
+from dilemma_zone.adapters.outbound.accelerometer import ReadAccelerationsPort, Vector3
 from dilemma_zone.application.ports.camera.dto import CameraFrame
 from dilemma_zone.application.ports.clock.port import ClockPort
 from dilemma_zone.application.ports.common.dto import (
@@ -13,16 +14,14 @@ from dilemma_zone.application.ports.common.dto import (
     Observation,
     ObservationMeta,
 )
-from dilemma_zone.application.ports.imu.dto import Vector3
-from dilemma_zone.application.ports.imu.port import ReadAccelerationsPort
 from dilemma_zone.application.ports.speed.dto import (
     FilteredSpeed,
     SpeedEstimationInput,
     SpeedWindowSpec,
 )
-from dilemma_zone.application.ports.speed.port import EstimateSpeedPort
 
 from ._kalman import SpeedState
+from ._window import WindowModel, WindowSpeedReader, same_camera
 
 _log = logging.getLogger(__name__)
 
@@ -31,25 +30,12 @@ def _ns(meta: ObservationMeta) -> int:
     return (meta.aligned_at or meta.source_at).ns
 
 
-def _same_camera(a: ObservationMeta, b: ObservationMeta) -> bool:
-    return (
-        a.session_id == b.session_id
-        and a.origin == b.origin
-        and a.provider_id == b.provider_id
-        and a.configuration_id == b.configuration_id
-        and a.calibration_id == b.calibration_id
-        and a.source_at.clock_id == b.source_at.clock_id
-        and (a.aligned_at or a.source_at).clock_id
-        == (b.aligned_at or b.source_at).clock_id
-    )
-
-
 class VisualImuSpeed:
     """IMU와 영상 보정은 호출자가 직렬화하고, 영상 모델 실행은 독립 워커가 맡는다."""
 
     def __init__(
         self,
-        visual: EstimateSpeedPort,
+        visual: WindowModel,
         reader: ReadAccelerationsPort | None,
         clock: ClockPort,
         *,
@@ -57,6 +43,7 @@ class VisualImuSpeed:
         rest_accel_mps2: float | None,
         max_gap_s: float,
         max_anchor_age_s: float,
+        max_imu_anchor_age_s: float | None = None,
         speed_std_mps: float = 1.0,
         accel_std_mps2: float = 0.5,
         jerk_density: float = 1.0,
@@ -83,6 +70,13 @@ class VisualImuSpeed:
         self.sign = -1 if forward_axis.startswith("-") else 1
         self.max_gap_ns = round(max_gap_s * 1e9)
         self.max_age_ns = round(max_anchor_age_s * 1e9)
+        if max_imu_anchor_age_s is not None and (
+            not isfinite(max_imu_anchor_age_s) or max_imu_anchor_age_s < max_anchor_age_s
+        ):
+            raise ValueError("max_imu_anchor_age_s must be finite and at least max_anchor_age_s")
+        self.max_imu_age_ns = (
+            round(max_imu_anchor_age_s * 1e9) if max_imu_anchor_age_s is not None else None
+        )
         self.fixed_bias = rest_accel_mps2
         self.bias = self.fixed_bias
         self.calibration: deque[tuple[int, float]] = deque(maxlen=2048)
@@ -102,6 +96,11 @@ class VisualImuSpeed:
 
     def estimate_speed(self, request: SpeedEstimationInput) -> Observation[float]:
         return self.visual.estimate_speed(request)
+
+    def _anchor_limit_ns(self, using_imu: bool) -> int:
+        if using_imu and self.max_imu_age_ns is not None:
+            return self.max_imu_age_ns
+        return self.max_age_ns
 
     def _append(
         self, sample: Observation[Vector3], frame: ObservationMeta, now_ns: int
@@ -153,7 +152,7 @@ class VisualImuSpeed:
         self.history.append((ns, a - self.bias, meta))
         while (
             len(self.history) > 1
-            and self.history[1][0] < ns - self.max_age_ns - self.max_gap_ns
+            and self.history[1][0] < ns - self._anchor_limit_ns(True) - self.max_gap_ns
         ):
             self.history.popleft()
 
@@ -199,12 +198,12 @@ class VisualImuSpeed:
             confidence=None,
             provider_id="visual-kalman-speed",
         )
+        projected, used = self._advance(self.posterior, start, end)
         issues = (
             (Issue(code="expired_input", detail="visual speed anchor"),)
-            if end - start > self.max_age_ns
+            if end - start > self._anchor_limit_ns(used)
             else ()
         )
-        projected, used = self._advance(self.posterior, start, end)
         if used:
             meta = replace(meta, provider_id="visual-imu-speed")
         return FilteredSpeed(
@@ -218,7 +217,7 @@ class VisualImuSpeed:
     def predict(self, frame: CameraFrame) -> Observation[float] | None:
         meta = frame.meta
         changed = self.latest is not None and (
-            not _same_camera(meta, self.latest)
+            not same_camera(meta, self.latest)
             or _ns(meta) < _ns(self.latest)
             or meta.source_at.ns < self.latest.source_at.ns
         )
@@ -266,31 +265,29 @@ class VisualImuSpeed:
     def correct(
         self, anchor: Observation[float], reference: CameraFrame
     ) -> Observation[float] | None:
-        if self.latest is None or not _same_camera(reference.meta, self.latest):
+        if self.latest is None or not same_camera(reference.meta, self.latest):
             return None
         end = self._motion_time(reference.meta)
         if end > self._motion_time(self.latest):
             return None
         if anchor.value is None or anchor.issues:
             return anchor if self.anchor is None else None
-        if self.anchor is None or self.posterior is None:
-            posterior = SpeedState(anchor.value, vv=self.speed_variance)
-        else:
+        posterior = SpeedState(anchor.value, vv=self.speed_variance)
+        if self.anchor is not None and self.posterior is not None:
             start = self._motion_time(self.anchor.meta)
             if end <= start:
                 return None
-            if end - start > self.max_age_ns:
-                posterior = SpeedState(anchor.value, vv=self.speed_variance)
-            else:
-                prior, _ = self._advance(self.posterior, start, end)
-                posterior = prior.observe_speed(anchor.value, self.speed_variance)
+            if end - start <= self._anchor_limit_ns(True):
+                prior, used = self._advance(self.posterior, start, end)
+                if end - start <= self._anchor_limit_ns(used):
+                    posterior = prior.observe_speed(anchor.value, self.speed_variance)
         # 저장하는 사후분포의 기준은 가운데 프레임이다. 화면 예측을 다시 관측으로 쓰지 않는다.
         self.anchor, self.posterior = anchor, posterior
         self.next_tick_ns = self.clock.now().ns + 1_000_000_000
         return self._project()
 
 
-def build(context: AdapterContext) -> VisualImuSpeed:
+def build(context: AdapterContext) -> WindowSpeedReader:
     if context.model_id is None:
         raise ValueError("visual_imu requires a video speed model")
     selection = context.options.get(
@@ -302,7 +299,9 @@ def build(context: AdapterContext) -> VisualImuSpeed:
     if factory is build:
         raise ValueError("visual_adapter must select the underlying video estimator")
     visual = factory(context)
-    if not isinstance(visual, EstimateSpeedPort):
+    if isinstance(visual, WindowSpeedReader):
+        visual = visual.model
+    if not isinstance(visual, WindowModel):
         raise ValueError("visual_adapter requires a video estimator")
 
     reader = None
@@ -323,7 +322,7 @@ def build(context: AdapterContext) -> VisualImuSpeed:
     axis = context.options.get("forward_axis", "z")
     if not isinstance(axis, str):
         raise ValueError("forward_axis must be an axis name")
-    return VisualImuSpeed(
+    fusion = VisualImuSpeed(
         visual,
         reader,
         context.clock,
@@ -333,7 +332,10 @@ def build(context: AdapterContext) -> VisualImuSpeed:
         else None,
         max_gap_s=number("max_imu_gap_s", 0.15),
         max_anchor_age_s=number("max_anchor_age_s", 10),
+        max_imu_anchor_age_s=number("max_imu_anchor_age_s", 10)
+        if "max_imu_anchor_age_s" in context.options else None,
         speed_std_mps=number("speed_std_mps", 1.0),
         accel_std_mps2=number("accel_std_mps2", 0.5),
         jerk_density=number("jerk_density", 1.0),
     )
+    return WindowSpeedReader(fusion, context)

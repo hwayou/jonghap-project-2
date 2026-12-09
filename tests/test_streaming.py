@@ -20,7 +20,6 @@ class StreamingTests(unittest.TestCase):
         settings = read_settings(config)
         self.settings = replace(
             settings,
-            imu_enabled=False,
             adapters=replace(
                 settings.adapters,
                 clock="monotonic",

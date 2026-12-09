@@ -2,12 +2,10 @@
 
 from dilemma_zone.adapter_plugins import AdapterContext
 from dilemma_zone.application.ports.common.dto import Observation
-from dilemma_zone.application.ports.speed.port import (
-    EstimateSpeedPort,
-    ReadSpeedObservationPort,
-)
+from dilemma_zone.application.ports.speed.port import ReadSpeedObservationPort
 
 from ..common.onnx_bundle import OnnxBackend
+from ._window import WindowSpeedReader
 
 
 class UnavailableSpeed:
@@ -17,9 +15,9 @@ class UnavailableSpeed:
 
 def build(
     context: AdapterContext, *, backend: OnnxBackend = "cpu"
-) -> ReadSpeedObservationPort | EstimateSpeedPort:
+) -> ReadSpeedObservationPort:
     if context.model_id is None:
         return UnavailableSpeed()
     from ._flexinet import FlexiNetSpeed
 
-    return FlexiNetSpeed(context, backend=backend)
+    return WindowSpeedReader(FlexiNetSpeed(context, backend=backend), context)

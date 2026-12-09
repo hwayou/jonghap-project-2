@@ -25,6 +25,8 @@ class ConsoleOutput:
                     "intersection_passed": state.intersection.passed,
                     "origin": speed.meta.origin if speed is not None else None,
                     "speed_mps": speed.value if speed is not None else None,
+                    "speed_provider": speed.meta.provider_id if speed is not None else None,
+                    "speed_issues": [issue.code for issue in speed.issues] if speed else [],
                     "speed_filter": {
                         "provider": speed.meta.provider_id,
                         "updated_ns": speed.meta.received_at.ns,

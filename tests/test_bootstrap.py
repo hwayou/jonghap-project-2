@@ -49,6 +49,28 @@ class BootstrapTests(unittest.TestCase):
             with patch("dilemma_zone.settings.DEFAULT_CONFIG_PATH", config):
                 self.assertEqual(load_settings([]), read_settings(config))
 
+    def test_board_cpu_quota_uses_selected_config_and_validates_range(self) -> None:
+        template = SIMULATION_CONFIG.read_text().replace(
+            "[application]", "[application]\ncpu_quota_percent = VALUE"
+        )
+        with TemporaryDirectory() as directory:
+            config = Path(directory) / "board.toml"
+            config.write_text(template.replace("VALUE", "60"))
+            args = ["--config", str(config), "--frames", "1"]
+            with (
+                patch.dict("os.environ", {"DILEMMA_BOARD_RUN": "1", "_DILEMMA_CPU_SCOPE": ""}),
+                patch("os.execvpe", side_effect=SystemExit(0)) as launch,
+                self.assertRaises(SystemExit),
+            ):
+                headless_main(args)
+            command = launch.call_args.args[1]
+            self.assertIn("CPUQuota=60%", command)
+            self.assertEqual(command[-len(args):], args)
+            for value in ("0", "101", "true"):
+                with self.subTest(value=value), self.assertRaises(ValueError):
+                    config.write_text(template.replace("VALUE", value))
+                    read_settings(config)
+
     def test_cli_stats_count_model_failures_even_if_last_state_is_repeated(
         self,
     ) -> None:
@@ -131,7 +153,7 @@ class BootstrapTests(unittest.TestCase):
         with redirect_stdout(output):
             run_application(app)
         record = json.loads(output.getvalue())
-        self.assertEqual(record["judgement"], "stop_only")
+        self.assertEqual(record["judgement"], "stop")
         self.assertTrue(record["delivered"])
         self.assertEqual(len(app.store.snapshot().perception.results), 2)
         speed = app.store.snapshot().speed
@@ -148,31 +170,25 @@ class BootstrapTests(unittest.TestCase):
             record["deceleration_policy"]["applicability"], policy.applicability
         )
 
-    def test_imu_mode_controls_model_inputs_in_a_full_run(self) -> None:
+    def test_legacy_imu_settings_do_not_open_an_imu_or_gate_inference(self) -> None:
         original = SIMULATION_CONFIG.read_text()
-        for imu_enabled in (True, False):
-            with (
-                self.subTest(imu_enabled=imu_enabled),
-                TemporaryDirectory() as directory,
-            ):
-                custom = original.replace(
-                    "imu_enabled = true", f"imu_enabled = {str(imu_enabled).lower()}"
-                )
-                if not imu_enabled:
-                    custom = custom.replace('imu = "simulation_fixtures:build_imu"', 'imu = "unused"')
-                path = Path(directory) / "settings.toml"
-                path.write_text(custom)
-                settings = read_settings(path)
-                adapters = build_adapters(settings, resources=self.resources)
-                self.assertEqual(adapters.imu is not None, imu_enabled)
-                app = build_application(adapters, settings)
-                with redirect_stdout(io.StringIO()):
-                    run_application(app)
-                self.assertEqual(len(app.store.snapshot().perception.results), 2)
-                for model in adapters.models.values():
-                    assert isinstance(model, InjectedModel)
-                    self.assertEqual(len(model.calls), 1)
-                    self.assertEqual(bool(model.calls[0].imu_samples), imu_enabled)
+        custom = original.replace("[adapters]", '[adapters]\nimu = "missing_imu_driver"')
+        custom = custom.replace("[application]", "[application]\nimu_enabled = true")
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.toml"
+            path.write_text(custom)
+            settings = read_settings(path)
+            adapters = build_adapters(settings, resources=self.resources)
+            app = build_application(adapters, settings)
+            with redirect_stdout(io.StringIO()):
+                run_application(app)
+            state = app.store.snapshot()
+            self.assertFalse(hasattr(state.hardware, "latest_imu"))
+            self.assertEqual(len(state.perception.results), 2)
+            for model in adapters.models.values():
+                assert isinstance(model, InjectedModel)
+                self.assertEqual(len(model.calls), 1)
+                self.assertFalse(hasattr(model.calls[0], "imu_samples"))
 
     def test_custom_toml_selects_memory_output_and_propagates_session(self) -> None:
         original = SIMULATION_CONFIG.read_text()
@@ -198,7 +214,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(app.store.snapshot().session_id, "configured-session")
         decision = app.store.snapshot().decision
         assert decision is not None
-        self.assertEqual(decision.judgement, "stop_only")
+        self.assertEqual(decision.judgement, "stop")
         assert isinstance(adapters.output, MemoryOutput)
         self.assertEqual(len(adapters.output.requests), 1)
 
@@ -498,7 +514,11 @@ sample_hz = 2
         records = [json.loads(line) for line in output.getvalue().splitlines()]
         self.assertEqual(
             [r["judgement"] for r in records],
-            ["stop_only", "pass_only", "both", "neither"],
+            ["stop", "go", "go", "neither"],
+        )
+        self.assertEqual(
+            [(r["can_stop"], r["can_pass"]) for r in records],
+            [(True, False), (False, True), (True, True), (False, False)],
         )
 
     def test_console_does_not_display_a_stale_decision_as_current(self) -> None:

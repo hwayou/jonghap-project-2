@@ -1,8 +1,6 @@
 # 반복 가능한 테스트에 사용하는 모의 주행 설정이다.
 [application]
 session_id = "test-session"
-# false면 IMU 없이 RGB·depth 프레임만으로 추론한다.
-imu_enabled = true
 
 [clock]
 id = "test-clock"
@@ -12,7 +10,6 @@ ns = 2_000_000_000
 [adapters]
 clock = "simulation_fixtures:build_clock"
 camera = "simulation_fixtures:build_camera"
-imu = "simulation_fixtures:build_imu"
 speed = "simulation_fixtures:build_speed"
 traffic = "simulation_fixtures:build_model"
 stopline = "simulation_fixtures:build_model"
@@ -24,9 +21,7 @@ evidence = "simulation_fixtures:build_evidence"
 
 [buffer]
 max_frames = 8
-max_imu_samples = 64
 max_in_flight = 2
-imu_window_ns = 100_000_000
 
 [validation]
 max_age_ns = 5_000_000_000

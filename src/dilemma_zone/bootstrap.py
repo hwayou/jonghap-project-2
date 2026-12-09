@@ -12,11 +12,9 @@ from dilemma_zone.application.state_store import DrivingStateStore
 from .adapter_factory import AdapterBindings, build_adapters
 from .adapters.inbound.runtime.driving import DrivingRuntime
 from .application.inference_input_buffer import InferenceInputBuffer
-from .application.ports.speed.port import EstimateSpeedPort, ReadSpeedObservationPort
 from .application.use_cases.collect_hardware import CollectHardwareService
 from .application.use_cases.decide_dilemma_zone import DilemmaZoneDecisionService
 from .application.use_cases.deliver_notification import DeliverNotificationService
-from .application.use_cases.estimate_speed import EstimateSpeedService
 from .application.use_cases.infer_models import InferModelsService
 from .application.use_cases.output_driving_state import OutputDrivingStateService
 from .domain.notification_policy import NotificationPolicy
@@ -48,33 +46,14 @@ def build_application(
     2. 각 유스케이스에 필요한 어댑터와 정책을 연결한다.
     3. 유스케이스를 호출할 런타임과 상태 저장소를 함께 반환한다.
     """
-    if settings.imu_enabled and adapters.imu is None:
-        raise ValueError("IMU is enabled but no IMU adapter was provided")
 
     store = DrivingStateStore(settings.session_id)
-    speed_sensor = None
-    speed_estimation = None
-    if "speed" in settings.model_paths:
-        if not isinstance(adapters.speed, EstimateSpeedPort):
-            raise ValueError(
-                "[models].speed selects video inference: speed must implement EstimateSpeedPort"
-            )
-        speed_estimation = EstimateSpeedService(
-            adapters.speed, store, adapters.clock, adapters.evidence, stats
-        )
-    else:
-        if not isinstance(adapters.speed, ReadSpeedObservationPort):
-            raise ValueError("sensor mode requires a speed adapter with read_speed()")
-        speed_sensor = adapters.speed
     inference_input_buffer = InferenceInputBuffer(
         session_id=settings.session_id,
         clock_id=adapters.clock.now().clock_id,
         model_ids=tuple(adapters.models),
         max_frames=settings.buffer.max_frames,
-        max_imu_samples=settings.buffer.max_imu_samples,
         max_in_flight=settings.buffer.max_in_flight,
-        imu_window_ns=settings.buffer.imu_window_ns,
-        imu_enabled=settings.imu_enabled,
     )
 
     collector = CollectHardwareService(
@@ -82,11 +61,8 @@ def build_application(
         inference_input_buffer=inference_input_buffer,
         app_clock=adapters.clock,
         camera_reader=adapters.camera,
-        imu_reader=adapters.imu if settings.imu_enabled else None,
-        vehicle_speed_reader=speed_sensor,
-        on_camera_frame=speed_estimation.offer
-        if speed_estimation is not None
-        else None,
+        vehicle_speed_reader=adapters.speed,
+        on_camera_frame=adapters.frame_input.offer if adapters.frame_input else None,
         evidence_recorder=adapters.evidence,
     )
     configure_worker = None
@@ -133,7 +109,6 @@ def build_application(
     )
 
     runtime = DrivingRuntime(
-        configure_speed_worker=configure_worker,
         store=store,
         max_in_flight=settings.buffer.max_in_flight,
         collector=collector,
@@ -141,8 +116,10 @@ def build_application(
         decider=decider,
         notifier=notifier,
         output=output,
-        speed_estimation=speed_estimation,
+        flush_inputs=adapters.frame_input.flush if adapters.frame_input else None,
     )
+    if adapters.frame_input:
+        adapters.frame_input.updated = runtime.input_updated
     return Application(runtime=runtime, store=store)
 
 

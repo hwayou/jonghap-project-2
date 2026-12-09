@@ -11,7 +11,6 @@ from simulation_fixtures import (
     MemoryOutput,
     ReplayObservations,
     SyntheticCamera,
-    SyntheticImu,
     injected_models,
     synthetic_observations,
 )
@@ -41,7 +40,6 @@ from dilemma_zone.application.ports.dilemma_zone_conditions.dto import (
     DilemmaZoneInput,
     DilemmaZoneResult,
 )
-from dilemma_zone.application.ports.imu.dto import ImuSample
 from dilemma_zone.application.ports.model_inference.dto import ModelInput, SignalDetection
 from dilemma_zone.application.ports.speed.dto import CenterFrameSpeed
 from dilemma_zone.application.state_store import DrivingStateStore
@@ -73,9 +71,9 @@ def present[T](value: T | None) -> T:
 class NotificationPolicyTests(unittest.TestCase):
     def test_prd_four_combinations_and_unknown(self) -> None:
         for stop, go, judgement, intent in (
-            (True, False, Judgement.STOP_ONLY, NotificationIntent.WARNING),
-            (False, True, Judgement.PASS_ONLY, NotificationIntent.CLEAR),
-            (True, True, Judgement.BOTH, NotificationIntent.CLEAR),
+            (True, False, Judgement.STOP, NotificationIntent.WARNING),
+            (False, True, Judgement.GO, NotificationIntent.CLEAR),
+            (True, True, Judgement.GO, NotificationIntent.CLEAR),
             (False, False, Judgement.NEITHER, NotificationIntent.WARNING),
             (None, None, Judgement.UNDETERMINED, NotificationIntent.UNDETERMINED),
         ):
@@ -120,7 +118,6 @@ class ApplicationTests(unittest.TestCase):
         self.policy_reader = FixedDecelerationAdapter(self.deceleration_policy)
         self.models = injected_models(self.sources)
         self.camera = SyntheticCamera(self.clock, "test-session")
-        self.imu = SyntheticImu(self.clock, "test-session")
 
         def captured_at() -> TimePoint:
             sample = self.sources.current.signal or self.sources.current.direction
@@ -131,22 +128,18 @@ class ApplicationTests(unittest.TestCase):
             )
 
         self.camera.captured_at = captured_at
-        self.imu.captured_at = captured_at
         self.buffer = InferenceInputBuffer(
             session_id="test-session",
             clock_id=self.clock.now().clock_id,
             model_ids=tuple(self.models),
             max_frames=8,
-            max_imu_samples=64,
             max_in_flight=2,
-            imu_window_ns=100_000_000,
         )
         self.collector = CollectHardwareService(
             state_store=self.store,
             inference_input_buffer=self.buffer,
             app_clock=self.clock,
             camera_reader=self.camera,
-            imu_reader=self.imu,
             vehicle_speed_reader=self.sources,
             evidence_recorder=self.evidence,
         )
@@ -201,7 +194,7 @@ class ApplicationTests(unittest.TestCase):
             self.clock.advance(100_000_000)
             frame = self.camera.read_frames()[0]
             meta = replace(frame.meta, origin="replay")
-            request = ModelInput(sequence=n, frame=replace(frame, meta=meta), imu_samples=())
+            request = ModelInput(sequence=n, frame=replace(frame, meta=meta))
             observed = tracker.observe(request, (
                 SignalDetection(label=color, score=0.9, box_xyxy=(0.8, 0.65, 1.2, 0.85)),
             ))
@@ -213,7 +206,7 @@ class ApplicationTests(unittest.TestCase):
             self.store.publish_perception(replace(observed, motion=motion), (), n, ())
             decisions.append(present(self.decider.decide().decision))
         for i, decision in enumerate(decisions[3:7]):
-            self.assertEqual(decision.judgement, Judgement.STOP_ONLY)
+            self.assertEqual(decision.judgement, Judgement.STOP)
             self.assertEqual(decision.yellow_event_id, "S1:frame-3")
             self.assertAlmostEqual(present(decision.request).yellow_remaining_s, 2.9 - i * 0.1)
         self.assertEqual(decisions[-1].judgement, Judgement.OUT_OF_SCOPE)
@@ -224,7 +217,7 @@ class ApplicationTests(unittest.TestCase):
     ) -> None:
         reader = Mock(wraps=self.policy_reader)
         self.decider.deceleration_value_reader = reader
-        self.assertEqual(self.decide(), Judgement.STOP_ONLY)
+        self.assertEqual(self.decide(), Judgement.STOP)
         reader.read_deceleration_value.assert_called_once_with(self.sources.current.context)
         decision = present(self.store.snapshot().decision)
         request = present(decision.request)
@@ -360,7 +353,7 @@ class ApplicationTests(unittest.TestCase):
             )
 
         with patch.object(self.algorithm, "calculate", side_effect=kinematic):
-            self.assertEqual(self.decide(), Judgement.BOTH)
+            self.assertEqual(self.decide(), Judgement.GO)
             lower = replace(
                 self.deceleration_policy,
                 version="lower-deceleration-v1",
@@ -370,7 +363,7 @@ class ApplicationTests(unittest.TestCase):
                 lower
             )
             self.assertEqual(
-                present(self.decider.decide().decision).judgement, Judgement.PASS_ONLY
+                present(self.decider.decide().decision).judgement, Judgement.GO
             )
 
     def test_collection_does_not_calculate_conditions_or_decide_notifications(
@@ -434,7 +427,7 @@ class ApplicationTests(unittest.TestCase):
 
         state = self.store.snapshot()
         decision = present(state.current_decision(self.clock.now()))
-        self.assertEqual(decision.judgement, Judgement.STOP_ONLY)
+        self.assertEqual(decision.judgement, Judgement.STOP)
         self.assertEqual(self.notifications.requests[-1].decision, decision)
         self.assertEqual(self.display.requests[-1].current_decision, decision)
         self.assertTrue(present(state.notification_delivery).success)
@@ -450,9 +443,9 @@ class ApplicationTests(unittest.TestCase):
         """정지·통과 조건의 네 가지 조합에서 판정과 알림이 각각 정책에 맞는지 확인한다(DZ-AT-01~04)."""
         self.collect()
         for stop, go, expected, intent in (
-            (True, False, Judgement.STOP_ONLY, NotificationIntent.WARNING),
-            (False, True, Judgement.PASS_ONLY, NotificationIntent.CLEAR),
-            (True, True, Judgement.BOTH, NotificationIntent.CLEAR),
+            (True, False, Judgement.STOP, NotificationIntent.WARNING),
+            (False, True, Judgement.GO, NotificationIntent.CLEAR),
+            (True, True, Judgement.GO, NotificationIntent.CLEAR),
             (False, False, Judgement.NEITHER, NotificationIntent.WARNING),
         ):
             with self.subTest(stop=stop, go=go):
@@ -461,7 +454,11 @@ class ApplicationTests(unittest.TestCase):
                 decision = present(state.decision)
                 self.assertEqual(decision.judgement, expected)
                 self.assertEqual(decision.notification, intent)
-                self.assertTrue(present(self.notifier.deliver()).success)
+                delivered = self.notifier.deliver()
+                if stop and go:
+                    self.assertIsNone(delivered)  # The previous result was already GO.
+                else:
+                    self.assertTrue(present(delivered).success)
                 self.assertEqual(self.notifications.requests[-1].intent, intent)
                 self.output.output()
                 self.assertEqual(
@@ -506,7 +503,7 @@ class ApplicationTests(unittest.TestCase):
             self.sources.current,
             speed=replace(present(self.sources.current.speed), value=0.0),
         )
-        self.assertEqual(self.decide(), Judgement.STOP_ONLY)
+        self.assertEqual(self.decide(), Judgement.STOP)
         self.assertEqual(self.algorithm.calls[-1].speed_mps, 0.0)
 
     def test_collection_failure_clears_failed_input_and_records_reason(self) -> None:
@@ -547,7 +544,7 @@ class ApplicationTests(unittest.TestCase):
         self.sources.current = replace(
             self.sources.current, motion=replace(motion, acceleration=acceleration)
         )
-        self.assertEqual(self.decide(), Judgement.STOP_ONLY)
+        self.assertEqual(self.decide(), Judgement.STOP)
         self.assertIsNone(self.algorithm.calls[-1].acceleration_mps2)
 
     def test_vehicle_acceleration_does_not_require_stop_line_target(self) -> None:
@@ -559,7 +556,7 @@ class ApplicationTests(unittest.TestCase):
         self.sources.current = replace(
             self.sources.current, motion=replace(motion, acceleration=acceleration)
         )
-        self.assertEqual(self.decide(), Judgement.STOP_ONLY)
+        self.assertEqual(self.decide(), Judgement.STOP)
         self.assertEqual(self.algorithm.calls[-1].acceleration_mps2, 0.0)
 
     def test_wrong_vehicle_signal_is_excluded(self) -> None:
@@ -608,7 +605,7 @@ class ApplicationTests(unittest.TestCase):
         self.collect()
         self.clock.advance(self.validation.max_age_ns)
         self.assertEqual(
-            present(self.decider.decide().decision).judgement, Judgement.STOP_ONLY
+            present(self.decider.decide().decision).judgement, Judgement.STOP
         )
         self.clock.advance(1)
         self.assertEqual(
@@ -644,7 +641,7 @@ class ApplicationTests(unittest.TestCase):
         self.decider.validation = replace(self.validation, max_speed_skew_ns=2_000_000_000)
         self.clock.advance(3_000_000_000)
         for lag, expected in (
-            (2_000_000_000, Judgement.STOP_ONLY),
+            (2_000_000_000, Judgement.STOP),
             (2_000_000_001, Judgement.UNDETERMINED),
         ):
             self.clock.advance(1)
@@ -676,7 +673,6 @@ class ApplicationTests(unittest.TestCase):
         self.clock.advance(self.validation.max_age_ns + 1)
         self.sources.current = synthetic_observations(self.clock.now())
         self.camera.captured_at = lambda: old
-        self.imu.captured_at = lambda: old
         self.assertEqual(self.decide(), Judgement.UNDETERMINED)
         self.assertIn("expired_input", self.codes())
         self.assertEqual(self.algorithm.calls, [])
@@ -689,7 +685,7 @@ class ApplicationTests(unittest.TestCase):
         meta = replace(present(obs.speed).meta, source_at=at, aligned_at=at)
         speed = CenterFrameSpeed(value=8.0, meta=meta, lookahead_ns=3_000_000_000)
         self.sources.current = replace(obs, speed=speed)
-        self.assertEqual(self.decide(), Judgement.STOP_ONLY)
+        self.assertEqual(self.decide(), Judgement.STOP)
         decision = present(self.store.snapshot().decision)
         self.assertIs(present(decision.request).observations.speed, speed)
         skew = present(present(decision.diagnostics).skew)
@@ -743,7 +739,6 @@ class ApplicationTests(unittest.TestCase):
             self.clock.now(), ns=self.clock.now().ns - self.validation.max_skew_ns - 1
         )
         self.camera.captured_at = lambda: old
-        self.imu.captured_at = lambda: old
         self.assertEqual(self.decide(), Judgement.UNDETERMINED)
         self.assertIn("time_skew", self.codes())
         self.assertEqual(self.algorithm.calls, [])
@@ -796,14 +791,10 @@ class ApplicationTests(unittest.TestCase):
             def read_frames(self) -> tuple[CameraFrame, ...]:
                 return ()
 
-            def read_samples(self) -> tuple[ImuSample, ...]:
-                return ()
-
         self.decide()
         self.notifier.deliver()
         before = self.store.snapshot()
         self.collector.camera_reader = NoNewInputs()
-        self.collector.imu_reader = NoNewInputs()
         self.decide()
         self.assertIsNone(self.notifier.deliver())
         self.assertEqual(
@@ -843,7 +834,7 @@ class ApplicationTests(unittest.TestCase):
             TrafficResult,
         )
 
-        self.assertEqual(self.decide(), Judgement.STOP_ONLY)
+        self.assertEqual(self.decide(), Judgement.STOP)
         obs = self.store.snapshot().perception.observations
 
         def detect(sequence, ns, visible, *, failed=False):
@@ -887,7 +878,7 @@ class ApplicationTests(unittest.TestCase):
         self.assertEqual(self.decide(), Judgement.UNDETERMINED)
         self.clock.advance(self.validation.recovery_window_ns)
         self.sources.current = original
-        self.assertEqual(self.decide(), Judgement.STOP_ONLY)
+        self.assertEqual(self.decide(), Judgement.STOP)
 
     def test_recovery_window_uses_playhead_only_for_recorded_video(self):
         original = self.sources.current
@@ -906,7 +897,7 @@ class ApplicationTests(unittest.TestCase):
         self.clock.advance(self.validation.recovery_window_ns + 100_000_000)
         self.sources.current = original
         recovered = decide_at(800_000_000)
-        self.assertEqual(recovered.judgement, Judgement.STOP_ONLY)
+        self.assertEqual(recovered.judgement, Judgement.STOP)
         self.assertEqual(recovered.decided_at, self.clock.now())
         self.sources.current = replace(original, motion=replace(original.motion, distance=None))
         self.assertEqual(decide_at(900_000_000).judgement, Judgement.UNDETERMINED)
@@ -979,7 +970,7 @@ class ApplicationTests(unittest.TestCase):
                 timing, value=replace(present(timing.value), yellow_duration_s=2.0)
             ),
         )
-        self.assertEqual(self.decide(), Judgement.STOP_ONLY)
+        self.assertEqual(self.decide(), Judgement.STOP)
         state = self.store.snapshot()
         decision = present(state.decision)
         yellow_ends_at_ns = self.clock.now().ns + 1_000_000_000
@@ -1069,7 +1060,7 @@ class ApplicationTests(unittest.TestCase):
                 ),
             ),
         )
-        self.assertEqual(self.decide(), Judgement.STOP_ONLY)
+        self.assertEqual(self.decide(), Judgement.STOP)
         self.assertTrue(present(self.notifier.deliver()).success)
         self.assertEqual(len(self.notifications.delivered), 2)
         self.assertEqual(self.notifications.requests[-1].context, context)

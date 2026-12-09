@@ -2,6 +2,7 @@ import unittest
 from contextlib import ExitStack
 from importlib import import_module
 from importlib.util import find_spec
+from itertools import product
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -15,8 +16,11 @@ class RealSenseCameraTests(unittest.TestCase):
     def test_padded_yuyv_and_optional_aligned_metric_depth(self) -> None:
         import numpy as np
 
-        for depth_enabled in (True, False):
-            with self.subTest(depth_enabled=depth_enabled), ExitStack() as stack:
+        for depth_enabled, rotate_180 in product((True, False), repeat=2):
+            with (
+                self.subTest(depth_enabled=depth_enabled, rotate_180=rotate_180),
+                ExitStack() as stack,
+            ):
                 sdk = MagicMock()
                 pipeline = sdk.pipeline.return_value
                 frames = pipeline.wait_for_frames.return_value
@@ -47,6 +51,7 @@ class RealSenseCameraTests(unittest.TestCase):
                         "width": 2,
                         "height": 2,
                         "depth_enabled": depth_enabled,
+                        **({"rotate_180": True} if rotate_180 else {}),
                     },
                     resources=stack,
                 )
@@ -63,15 +68,19 @@ class RealSenseCameraTests(unittest.TestCase):
                     camera = realsense.build(ctx)
                     (frame,) = camera.read_frames()
                     self.assertEqual(camera.read_frames(), ())
-                self.assertEqual(frame.rgb.data, bytes([0] * 6 + [255] * 6))
+                first, second = (255, 0) if rotate_180 else (0, 255)
+                self.assertEqual(frame.rgb.data, bytes([first] * 6 + [second] * 6))
+                expected_configuration = "2x2@15:rot180" if rotate_180 else "2x2@15"
+                self.assertEqual(frame.meta.configuration_id, expected_configuration)
                 self.assertEqual(frame.meta.origin, "live")
                 self.assertEqual(
                     frame.meta.aligned_at, TimePoint(clock_id="app", ns=990_000_000)
                 )
                 if depth_enabled:
-                    self.assertEqual(
-                        frame.depth.data, depth.get_data.return_value.tobytes()
-                    )
+                    expected_depth = depth.get_data.return_value
+                    if rotate_180:
+                        expected_depth = expected_depth[::-1, ::-1]
+                    self.assertEqual(frame.depth.data, expected_depth.tobytes())
                     self.assertEqual(frame.depth.scale_m, 0.002)
                 else:
                     self.assertEqual(frame.depth.data, bytes(8))

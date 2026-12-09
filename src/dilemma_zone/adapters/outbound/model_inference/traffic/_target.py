@@ -275,9 +275,13 @@ class SignalTargetTracker:
                     movement=context.movement,
                     yellow_duration_s=self._replay_yellow_duration_s,
                 ),
-                meta=observation_meta(meta, "duration", "clip-assumption", signal_id),
+                meta=observation_meta(
+                    meta, "duration",
+                    "clip-assumption" if meta.origin == "replay" else "configured-yellow-duration",
+                    signal_id,
+                ),
             )
-            if self._replay_yellow_duration_s is not None and meta.origin == "replay"
+            if self._replay_yellow_duration_s is not None
             else None,
         )
         return self._last_observation

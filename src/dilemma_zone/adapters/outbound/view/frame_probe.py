@@ -17,10 +17,12 @@ class FrameProbe:
         snapshots: Path | None = None,
         *,
         sink: VideoSink | None = None,
+        quiet: bool = False,
     ) -> None:
         self.log = log
         self.snapshots = snapshots
         self.frames_reported = 0
+        self.quiet = quiet
         self._write = self._log_frame if sink is None else sink.write_frame
         if snapshots is not None:
             snapshots.mkdir(parents=True, exist_ok=False)
@@ -32,7 +34,8 @@ class FrameProbe:
         self.write_frame(state.frame_sequence, frame)
 
     def write_frame(self, sequence: int, frame: CameraFrame) -> None:
-        self._write(sequence, frame)
+        if not self.quiet:
+            self._write(sequence, frame)
         self.frames_reported += 1
 
     def _log_frame(self, sequence: int, frame: CameraFrame) -> None:

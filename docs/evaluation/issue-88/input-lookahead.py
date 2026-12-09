@@ -51,7 +51,7 @@ def detect_ahead(runtime, models, snapshots):
             frame = state.latest_frame
             # Only pixel preparation uses this request. Inference gets the actual
             # sequence, speed and metadata from the normal application buffer.
-            pixels = ModelInput(sequence=state.frame_sequence, frame=frame, imu_samples=())
+            pixels = ModelInput(sequence=state.frame_sequence, frame=frame)
             ready = prep.submit(traffic._prepare_input, pixels)
             slot = index % 2
             size = frame.rgb.width, frame.rgb.height
@@ -91,7 +91,6 @@ def run(args):
     }
     settings = replace(
         settings,
-        imu_enabled=False,
         adapters=replace(settings.adapters, **selected),
         buffer=replace(settings.buffer, max_in_flight=1),
         model_paths={k: v for k, v in settings.model_paths.items() if k != "speed"},

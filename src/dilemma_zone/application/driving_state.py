@@ -24,7 +24,6 @@ from dilemma_zone.application.ports.dilemma_zone_conditions.dto import (
     DilemmaZoneInput,
     DilemmaZoneResult,
 )
-from dilemma_zone.application.ports.imu.dto import ImuSample
 from dilemma_zone.application.ports.model_inference.dto import (
     LIGHT_ABSENCE_NS,
     LightTracks,
@@ -35,10 +34,11 @@ from dilemma_zone.application.ports.model_inference.dto import (
 )
 from dilemma_zone.domain.values import Judgement, NotificationIntent
 
+DECISION_DISPLAY_NS = 5_000_000_000
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class HardwareState:
-    latest_imu: ImuSample | None = None
     issues: tuple[Issue, ...] = ()
 
 
@@ -171,7 +171,7 @@ class YellowResult:
 
     @property
     def committed(self) -> bool:
-        return self.judgement in (Judgement.STOP_ONLY, Judgement.PASS_ONLY)
+        return self.judgement in (Judgement.STOP, Judgement.GO)
 
     def observe_signal(self, signal: SignalState) -> "YellowResult | None":
         if self.committed:
@@ -224,6 +224,7 @@ class DrivingState:
     intersection: IntersectionPassage = field(default_factory=IntersectionPassage)
     yellow_result: YellowResult | None = None
     decision: DilemmaZoneDecision | None = None
+    displayed_decision: DilemmaZoneDecision | None = None
     notification_delivery: DeliveryReceipt | None = None
     output_delivery: DeliveryReceipt | None = None
     recording_issue: Issue | None = None
@@ -250,6 +251,16 @@ class DrivingState:
             timing=p.timing,
             motion=p.motion,
         )
+
+    def active_display_decision(self, now: TimePoint) -> DilemmaZoneDecision | None:
+        decision = self.displayed_decision
+        if (
+            decision is not None
+            and decision.decided_at.clock_id == now.clock_id
+            and 0 <= now.ns - decision.decided_at.ns < DECISION_DISPLAY_NS
+        ):
+            return decision
+        return None
 
     def current_decision(self, now: TimePoint) -> DilemmaZoneDecision | None:
         """관측 버전과 시계가 일치하고 now가 판정 시각부터 만료 시각 사이면 판정을 반환한다.

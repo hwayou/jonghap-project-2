@@ -20,5 +20,3 @@ class InferenceCount:
 class RunStats:
     def __init__(self, model_ids: Iterable[str]) -> None:
         self.models = {name: InferenceCount() for name in model_ids}
-        self.speed_windows_ready = 0
-        self.speed = InferenceCount()

@@ -18,7 +18,8 @@ from dilemma_zone.application.ports.speed.dto import (
     SpeedEstimationInput,
     SpeedWindowSpec,
 )
-from dilemma_zone.application.run_stats import RunStats
+from dilemma_zone.adapters.outbound.speed._window import WindowSpeedReader
+from dilemma_zone.application.ports.speed.port import ReadSpeedObservationPort
 from dilemma_zone.bootstrap import build_application
 from dilemma_zone.settings import read_settings
 
@@ -64,31 +65,62 @@ class SpeedEstimationTests(unittest.TestCase):
     def test_stats_count_ready_windows_even_when_replaced_before_inference(
         self,
     ) -> None:
-        adapters = build_adapters(self.video, resources=self.resources)
-        stats = RunStats(adapters.models)
-        runtime = build_application(adapters, self.video, stats=stats).runtime
-        worker = runtime.speed_estimation
-        assert worker and isinstance(adapters.speed, ExampleEstimator)
-        assert isinstance(adapters.clock, ManualClock)
+        settings = replace(self.video, speed_inference_min_interval_ms=1)
+        adapters = build_adapters(settings, resources=self.resources)
+        runtime = build_application(adapters, settings).runtime
+        reader = adapters.speed
+        assert isinstance(reader, WindowSpeedReader)
         for _ in range(4):
-            runtime.collect_hardware()
+            runtime.run_once()
             adapters.clock.advance(10)
-        self.assertTrue(worker.estimate_latest())
-        adapters.speed.fail = True
-        runtime.collect_hardware()
-        self.assertTrue(worker.estimate_latest())
-        self.assertEqual(stats.speed_windows_ready, 3)
-        self.assertEqual(
-            stats.speed.summary(3), {"succeeded": 1, "failed": 1, "skipped": 1}
-        )
+        reader.model.fail = True
+        adapters.clock.advance(1_000_000)
+        # Three continuous samples form a new eligible window after the gap.
+        for _ in range(3):
+            runtime.run_once()
+            adapters.clock.advance(10)
+        self.assertEqual(reader.window_stats(), {"ready": 3, "succeeded": 1, "failed": 1, "skipped": 1})
 
-    def test_wrong_speed_contract_rejected_at_assembly(self) -> None:
-        sensor = build_adapters(self.sensor, resources=self.resources)
-        video = build_adapters(self.video, resources=self.resources)
-        with self.assertRaisesRegex(ValueError, "EstimateSpeedPort"):
-            build_application(sensor, self.video)
-        with self.assertRaisesRegex(ValueError, "read_speed"):
-            build_application(video, self.sensor)
+    def test_same_reader_contract_regardless_of_model_path(self) -> None:
+        for settings in (self.sensor, replace(self.sensor, model_paths=self.video.model_paths), self.video):
+            adapters = build_adapters(settings, resources=self.resources)
+            self.assertIsInstance(adapters.speed, ReadSpeedObservationPort)
+            app = build_application(adapters, settings)
+            self.assertIs(app.runtime.collector.vehicle_speed_reader, adapters.speed)
+            app.runtime.run_once()
+
+    def test_speed_limit_selects_latest_window_without_skipping_detectors(self) -> None:
+        settings = replace(self.video, speed_inference_min_interval_ms=1000)
+        with patch.object(ExampleEstimator, "window", SpeedWindowSpec(radius=1, period_ns=100_000_000)):
+            adapters = build_adapters(settings, resources=self.resources)
+        visual = adapters.speed.model
+        assert isinstance(visual, ExampleEstimator) and isinstance(adapters.clock, ManualClock)
+        app = build_application(adapters, settings)
+        for index in range(16):
+            visual.fail = index == 2  # a failed attempt also consumes its time slot
+            app.runtime.run_once()
+            adapters.clock.advance(100_000_000)
+        self.assertEqual(
+            [[f.meta.record_id for f in window.frames] for window in visual.inputs],
+            [["frame-1", "frame-2", "frame-3"], ["frame-11", "frame-12", "frame-13"]],
+        )
+        for detector in adapters.models.values():
+            self.assertEqual(len(detector.calls), 16)
+
+    def test_speed_limit_config_accepts_zero_and_rejects_invalid_values(self) -> None:
+        original = CONFIG.read_text()
+        with TemporaryDirectory() as tmp:
+            config = Path(tmp) / "config.toml"
+            for raw in ("0", "10000", "-1", "true", "1.5"):
+                with self.subTest(raw=raw):
+                    config.write_text(original.replace(
+                        "[application]", f"[application]\nspeed_inference_min_interval_ms = {raw}"
+                    ))
+                    if raw in ("0", "10000"):
+                        self.assertEqual(read_settings(config).speed_inference_min_interval_ms, int(raw))
+                    else:
+                        with self.assertRaises(ValueError):
+                            read_settings(config)
 
     def test_empty_speed_model_selects_sensor_without_constructing_inference(
         self,
@@ -110,7 +142,7 @@ class SpeedEstimationTests(unittest.TestCase):
                     app.runtime.collect_hardware()
                     self.assertNotIn("speed", settings.model_paths)
                     self.assertIsInstance(adapters.speed, UnavailableSpeed)
-                    self.assertIsNone(app.runtime.speed_estimation)
+                    self.assertIsNone(adapters.frame_input)
                     self.assertIsNone(app.store.snapshot().speed)
                     model.assert_not_called()
 
@@ -136,13 +168,13 @@ class SpeedEstimationTests(unittest.TestCase):
                 roles = [call.args[0] for call in load.call_args_list]
                 self.assertEqual(roles.count("speed"), 1)
                 self.assertEqual(
-                    app.runtime.speed_estimation is None, settings is self.sensor
+                    adapters.frame_input is None, settings is self.sensor
                 )
                 if settings is self.video:
-                    assert isinstance(adapters.speed, ExampleEstimator)
-                    self.assertEqual(adapters.speed.context.model_id, "speed")
+                    assert isinstance(adapters.speed.model, ExampleEstimator)
+                    self.assertEqual(adapters.speed.model.context.model_id, "speed")
                     self.assertEqual(
-                        adapters.speed.context.options["model_path"],
+                        adapters.speed.model.context.options["model_path"],
                         str(settings.config_dir / "speed.onnx"),
                     )
 
@@ -151,7 +183,7 @@ class SpeedEstimationTests(unittest.TestCase):
     ) -> None:
         adapters = build_adapters(self.video, resources=self.resources)
         app = build_application(adapters, self.video)
-        estimator = adapters.speed
+        estimator = adapters.speed.model
         assert isinstance(estimator, ExampleEstimator) and isinstance(
             adapters.clock, ManualClock
         )
@@ -178,10 +210,16 @@ class SpeedEstimationTests(unittest.TestCase):
         self.assertEqual(len(estimator.inputs), 1)
         estimator.fail = True
         adapters.clock.advance(10)
-        before = app.runtime.collect_hardware()
-        worker = app.runtime.speed_estimation
-        assert worker is not None
-        self.assertTrue(worker.estimate_latest())
+        started, release = Event(), Event()
+        def delayed_failure(request):
+            started.set()
+            self.assertTrue(release.wait(3))
+            raise OSError("camera inference failed")
+        with patch.object(estimator, "estimate_speed", side_effect=delayed_failure):
+            before = app.runtime.collect_hardware()
+            self.assertTrue(started.wait(3))
+            release.set()
+            adapters.frame_input.flush()
         after = app.store.snapshot()
         self.assertIs(after.hardware, before.hardware)
         self.assertIs(after.perception, before.perception)
@@ -192,16 +230,47 @@ class SpeedEstimationTests(unittest.TestCase):
         self.assertIsNone(failed.value)
         self.assertEqual(failed.issues[0].code, "speed_estimation_failed")
 
+    def test_old_camera_result_cannot_overwrite_a_new_source(self):
+        entered, release = Event(), Event()
+        next_entered, next_release = Event(), Event()
+        with patch.object(ExampleEstimator, "window", SpeedWindowSpec(radius=0, period_ns=1)):
+            bindings = build_adapters(self.video, resources=self.resources)
+        reader = bindings.speed
+        old = bindings.camera.read_frames()[0]
+        new = replace(old, meta=replace(old.meta, provider_id="replacement-camera"))
+
+        def delayed(window):
+            if window.reference_frame is old:
+                entered.set()
+                self.assertTrue(release.wait(3))
+            else:
+                next_entered.set()
+                self.assertTrue(next_release.wait(3))
+            return ExampleEstimator.estimate_speed(reader.model, window)
+
+        with patch.object(reader.model, "estimate_speed", side_effect=delayed):
+            reader.offer(old)
+            self.assertTrue(entered.wait(3))
+            reader.offer(new)
+            release.set()
+            self.assertTrue(next_entered.wait(3))
+            invalidated = reader.read_speed()
+            self.assertEqual(invalidated.issues[0].code, "speed_source_changed")
+            next_release.set()
+            reader.flush()
+        self.assertEqual(reader.read_speed().meta.provider_id, "video-speed")
+        self.assertIsNone(reader.read_speed())
+
     def test_speed_worker_does_not_block_capture_or_output(self) -> None:
         settings = replace(
             self.video, adapters=replace(self.video.adapters, clock="monotonic")
         )
-        adapters = build_adapters(settings, resources=self.resources)
+        with patch.object(ExampleEstimator, "window", SpeedWindowSpec(radius=0, period_ns=1)):
+            adapters = build_adapters(settings, resources=self.resources)
         started, displayed = Event(), Event()
         camera = adapters.camera
-        estimator = adapters.speed
+        estimator = adapters.speed.model
         assert isinstance(estimator, ExampleEstimator)
-        estimator.window = SpeedWindowSpec(radius=0, period_ns=1)
         observed: list[int] = []
 
         def slow_speed(request: SpeedEstimationInput) -> Observation[float]:
@@ -244,10 +313,10 @@ class SpeedEstimationTests(unittest.TestCase):
                 self._assert_three_workers(sync)
 
     def _assert_three_workers(self, sync: bool) -> None:
-        adapters = build_adapters(self.video, resources=self.resources)
-        estimator = adapters.speed
+        with patch.object(ExampleEstimator, "window", SpeedWindowSpec(radius=0, period_ns=1)):
+            adapters = build_adapters(self.video, resources=self.resources)
+        estimator = adapters.speed.model
         assert isinstance(estimator, ExampleEstimator)
-        estimator.window = SpeedWindowSpec(radius=0, period_ns=1)
         ready = Barrier(3)
         threads: set[int] = set()
 

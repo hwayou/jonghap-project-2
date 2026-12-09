@@ -163,7 +163,8 @@ class TidlAdapterTests(unittest.TestCase):
                     ),
                     resources=self.context.resources,
                 )
-                self.assertIsInstance(bindings.speed, FlexiNetSpeed)
+                self.assertTrue(callable(bindings.speed.read_speed))
+                self.assertIsInstance(bindings.speed.model, FlexiNetSpeed)
                 self.assertIsInstance(bindings.models["traffic"], TrafficModelAdapter)
                 self.assertIsInstance(bindings.models["stopline"], StopLineModelAdapter)
                 self.assertEqual(

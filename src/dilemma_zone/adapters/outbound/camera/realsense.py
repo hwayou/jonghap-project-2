@@ -8,6 +8,7 @@ from dilemma_zone.adapter_plugins import AdapterContext
 from dilemma_zone.application.ports.camera.dto import CameraFrame, DepthImage, RgbImage
 from dilemma_zone.application.ports.common.dto import ObservationMeta, TimePoint
 
+from ..common.pixels import resize_rgb
 from ._accelerometer import RealSenseAccelerometer
 
 
@@ -32,6 +33,10 @@ class RealSenseCamera:
         self.width = dimension("width", 1440)
         self.height = dimension("height", 810)
         fps = dimension("fps", 15)
+        rotate_180 = context.options.get("rotate_180", False)
+        if not isinstance(rotate_180, bool):
+            raise ValueError("adapter_options.camera.rotate_180 must be a boolean")
+        self.rotate_180 = rotate_180
         if self.width * color_size[1] != self.height * color_size[0]:
             raise ValueError(
                 "camera output must preserve the color stream aspect ratio"
@@ -70,6 +75,8 @@ class RealSenseCamera:
         if not depth_enabled:
             self.calibration = "rgb-only-depth-unavailable"
         self.configuration = f"{self.width}x{self.height}@{fps}"
+        if self.rotate_180:
+            self.configuration += ":rot180"
         self.last_number: int | None = None
 
     def open_accelerometer(self) -> RealSenseAccelerometer:
@@ -108,11 +115,12 @@ class RealSenseCamera:
         )
         yuyv = rows[:, : width * 2].reshape(height, width, 2)
         size = self.width, self.height
-        rgb = self.cv.resize(
+        rgb = resize_rgb(
             self.cv.cvtColor(yuyv, self.cv.COLOR_YUV2RGB_YUY2),
             size,
-            interpolation=self.cv.INTER_LINEAR,
         )
+        if self.rotate_180:
+            self.cv.rotate(rgb, self.cv.ROTATE_180, dst=rgb)
         self.last_number = number
         return (
             CameraFrame(
@@ -150,6 +158,8 @@ class RealSenseCamera:
             (self.width, self.height),
             interpolation=self.cv.INTER_NEAREST_EXACT,
         )
+        if self.rotate_180:
+            self.cv.rotate(z16, self.cv.ROTATE_180, dst=z16)
         return DepthImage(
             width=self.width,
             height=self.height,

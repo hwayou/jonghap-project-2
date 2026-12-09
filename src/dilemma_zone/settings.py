@@ -27,7 +27,6 @@ LEGACY_ADAPTER_ROLES = {
 class AdapterSettings:
     clock: str
     camera: str
-    imu: str | None
     speed: str
     traffic: str
     stopline: str
@@ -41,9 +40,7 @@ class AdapterSettings:
 @dataclass(frozen=True, slots=True, kw_only=True)
 class BufferSettings:
     max_frames: int
-    max_imu_samples: int
     max_in_flight: int
-    imu_window_ns: int
 
 
 class ViewMode(StrEnum):
@@ -96,7 +93,7 @@ class SignalTargetSettings:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ReplayApproach:
-    """파일 재생에 쓰는 평면 도로 투영값과 황색 지속시간 가정."""
+    """평면 도로에서 쓰는 투영값과 황색 지속시간 가정."""
 
     lane_x: tuple[float, ...] = (0.42, 0.60)
     horizon_y: float = 0.546
@@ -126,6 +123,22 @@ class ReplayApproach:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class LaunchSettings:
+    background: bool = False
+    fps: float | None = None
+    sync: bool = False
+    stats: bool | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LoggingSettings:
+    enabled: bool = True
+    road_test: bool = False
+    full_imu: bool = False
+    path: str | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Settings:
     """한 세션에서 사용할 어댑터, 입력 버퍼의 한도, 판정과 알림 정책을 묶는다."""
 
@@ -137,10 +150,14 @@ class Settings:
     parameters: DilemmaParameters
     delivery: DeliveryPolicy
     replay_approach: ReplayApproach | None = None
+    live_approach: ReplayApproach | None = None
     signal_target: SignalTargetSettings = field(default_factory=SignalTargetSettings)
     view: ViewSettings = field(default_factory=ViewSettings)
+    run: LaunchSettings = field(default_factory=LaunchSettings)
+    logging: LoggingSettings = field(default_factory=LoggingSettings)
     inference_worker_nice: int | None = None
-    imu_enabled: bool = True
+    cpu_quota_percent: int | None = None
+    speed_inference_min_interval_ms: int = 0
     config_dir: Path = field(default_factory=Path.cwd)
     adapter_options: Mapping[str, Mapping[str, object]] = field(default_factory=dict)
     model_paths: Mapping[str, Path] = field(default_factory=dict)
@@ -210,11 +227,33 @@ def _coordinates(
     return tuple(float(v) for v in values)
 
 
+def _approach_settings(
+    profile: Mapping[str, object], max_skew_ns: int, max_speed_skew_ns: int | None
+) -> ReplayApproach:
+    defaults = ReplayApproach(max_skew_ns=max_skew_ns)
+    return ReplayApproach(
+        lane_x=_coordinates(profile, "lane_x", defaults.lane_x),
+        horizon_y=_number(profile, "horizon_y", defaults.horizon_y),
+        height_times_focal_m_px=_number(
+            profile, "height_times_focal_m_px", defaults.height_times_focal_m_px
+        ),
+        front_offset_m=_number(profile, "front_offset_m", defaults.front_offset_m),
+        yellow_duration_s=_number(profile, "yellow_duration_s", defaults.yellow_duration_s),
+        max_skew_ns=max_skew_ns,
+        max_speed_skew_ns=max_speed_skew_ns,
+    )
+
+
 def read_settings(path: Path | None = None) -> Settings:
     """지정한 TOML 파일을 읽는다. 경로를 생략하면 현재 디렉터리의 config.toml을 읽는다."""
     config_path = DEFAULT_CONFIG_PATH if path is None else path
     data: Mapping[str, object] = tomllib.loads(config_path.read_text(encoding="utf-8"))
     app = _section(data, "application")
+    run = _section(data, "run") if "run" in data else {}
+    logging = _section(data, "logging") if "logging" in data else {}
+    fps = _number(run, "fps") if "fps" in run else None
+    if fps is not None and (not isfinite(fps) or fps <= 0):
+        raise ValueError("run.fps must be finite and positive")
     view = _section(data, "view") if "view" in data else {}
     clock = _section(data, "clock")
     adapters = _normalize_adapter_roles(_section(data, "adapters"))
@@ -230,7 +269,6 @@ def read_settings(path: Path | None = None) -> Settings:
     if "signal_target" in data:
         target.update(_section(data, "signal_target"))
     default_target = SignalTargetSettings()
-    default_replay = ReplayApproach(max_skew_ns=max_skew_ns)
     signal_target = SignalTargetSettings(
         signal_roi=_coordinates(target, "signal_roi", default_target.signal_roi),
         signal_hold_s=_number(target, "signal_hold_s", default_target.signal_hold_s),
@@ -239,20 +277,11 @@ def read_settings(path: Path | None = None) -> Settings:
         hmm_observation_accuracy=_number(target, "hmm_observation_accuracy", default_target.hmm_observation_accuracy),
         hmm_switch_probability=_number(target, "hmm_switch_probability", default_target.hmm_switch_probability),
     )
-    approach = ReplayApproach(
-        lane_x=_coordinates(profile, "lane_x", default_replay.lane_x),
-        horizon_y=_number(profile, "horizon_y", default_replay.horizon_y),
-        height_times_focal_m_px=_number(
-            profile, "height_times_focal_m_px", default_replay.height_times_focal_m_px
-        ),
-        front_offset_m=_number(
-            profile, "front_offset_m", default_replay.front_offset_m
-        ),
-        yellow_duration_s=_number(
-            profile, "yellow_duration_s", default_replay.yellow_duration_s
-        ),
-        max_skew_ns=max_skew_ns,
-        max_speed_skew_ns=max_speed_skew_ns,
+    approach = _approach_settings(profile, max_skew_ns, max_speed_skew_ns)
+    live_approach = (
+        _approach_settings(_section(data, "live_approach"), max_skew_ns, max_speed_skew_ns)
+        if "live_approach" in data
+        else None
     )
     parameters = _section(data, "parameters")
     if "deceleration_policy" in data or "deceleration_mps2" in parameters:
@@ -283,7 +312,6 @@ def read_settings(path: Path | None = None) -> Settings:
         if "repeat_interval_ns" in delivery
         else None
     )
-    imu_enabled = _boolean(app, "imu_enabled") if "imu_enabled" in app else True
     nice = (
         _integer(app, "inference_worker_nice")
         if "inference_worker_nice" in app
@@ -291,12 +319,33 @@ def read_settings(path: Path | None = None) -> Settings:
     )
     if nice is not None and not 0 <= nice <= 19:
         raise ValueError("application.inference_worker_nice must be between 0 and 19")
+    quota = _integer(app, "cpu_quota_percent") if "cpu_quota_percent" in app else None
+    if quota is not None and not 1 <= quota <= 100:
+        raise ValueError("application.cpu_quota_percent must be between 1 and 100")
+    interval_key = "speed_inference_min_interval_ms"
+    speed_interval = _integer(app, interval_key) if interval_key in app else 0
+    if speed_interval < 0:
+        raise ValueError("application.speed_inference_min_interval_ms must be nonnegative")
     return Settings(
+        run=LaunchSettings(
+            background=_boolean(run, "background") if "background" in run else False,
+            fps=fps, sync=_boolean(run, "sync") if "sync" in run else False,
+            stats=_boolean(run, "stats") if "stats" in run else None,
+        ),
+        logging=LoggingSettings(
+            enabled=_boolean(logging, "enabled") if "enabled" in logging else True,
+            road_test=_boolean(logging, "road_test") if "road_test" in logging else False,
+            full_imu=_boolean(logging, "full_imu") if "full_imu" in logging else False,
+            path=_string(logging, "path") if "path" in logging else None,
+        ),
+        speed_inference_min_interval_ms=speed_interval,
+        cpu_quota_percent=quota,
         video_output=_string(adapters, "video_output")
         if "video_output" in adapters
         else DEFAULT_VIDEO_OUTPUT_ADAPTER,
         signal_target=signal_target,
         replay_approach=approach,
+        live_approach=live_approach,
         view=ViewSettings(
             backend=_string(view, "backend") if "backend" in view else "sdl",
             mode=ViewMode(_string(view, "mode")) if "mode" in view else ViewMode.NONE,
@@ -305,15 +354,12 @@ def read_settings(path: Path | None = None) -> Settings:
             else 0,
         ),
         session_id=_string(app, "session_id"),
-        imu_enabled=imu_enabled,
         inference_worker_nice=nice,
         clock=TimePoint(clock_id=_string(clock, "id"), ns=_integer(clock, "ns")),
         adapters=AdapterSettings(
-            imu=_string(adapters, "imu") if imu_enabled or "imu" in adapters else None,
             **{
                 f.name: _string(adapters, f.name)
                 for f in fields(AdapterSettings)
-                if f.name != "imu"
             },
         ),
         buffer=BufferSettings(

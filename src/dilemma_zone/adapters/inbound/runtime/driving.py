@@ -13,7 +13,6 @@ from dilemma_zone.application.ports.inbound import (
     CollectHardwarePort,
     DecideDilemmaZonePort,
     DeliverNotificationPort,
-    EstimateVideoSpeedPort,
     InferModelsPort,
     OutputDrivingStatePort,
 )
@@ -33,8 +32,7 @@ class DrivingRuntime:
         decider: DecideDilemmaZonePort,
         notifier: DeliverNotificationPort,
         output: OutputDrivingStatePort,
-        speed_estimation: EstimateVideoSpeedPort | None = None,
-        configure_speed_worker: Callable[[], None] | None = None,
+        flush_inputs: Callable[[], None] | None = None,
     ) -> None:
         self.store = store
         self.max_in_flight = max_in_flight
@@ -43,8 +41,8 @@ class DrivingRuntime:
         self.decider = decider
         self.notifier = notifier
         self.output = output
-        self.speed_estimation = speed_estimation
-        self.configure_speed_worker = configure_speed_worker
+        self.flush_inputs = flush_inputs
+        self._async_active = False
 
     def collect_hardware(self) -> DrivingState:
         """모델 실행과 독립적으로 센서 입력을 한 번 수집한다."""
@@ -124,21 +122,12 @@ class DrivingRuntime:
         def detect() -> None:
             self._detect_frames(snapshots())
 
-        def estimate_speed() -> None:
-            if self.configure_speed_worker is not None:
-                self.configure_speed_worker()
-            assert self.speed_estimation is not None
-            for _ in snapshots():
-                if self.speed_estimation.estimate_latest():
-                    self.decide_and_output()
-
         def stop_on_failure(task: Future[None]) -> None:
             if task.exception() is not None:
                 self.store.finish_capture(finished)
 
         jobs = [display, detect]
-        if self.speed_estimation is not None:
-            jobs.append(estimate_speed)
+        self._async_active = True
         with ThreadPoolExecutor(
             max_workers=len(jobs), thread_name_prefix="driving"
         ) as pool:
@@ -151,6 +140,11 @@ class DrivingRuntime:
                 yield
             finally:
                 self.store.finish_capture(finished)
+                try:
+                    if self.flush_inputs is not None:
+                        self.flush_inputs()
+                finally:
+                    self._async_active = False
             for task in tasks:
                 task.result()
 
@@ -176,29 +170,18 @@ class DrivingRuntime:
         """워커를 열고 한 회차의 검출·속도 추정이 모두 끝난 뒤 판정한다."""
         with ExitStack() as resources:
             submit = resources.enter_context(self.inferencer.open_workers())
-            speed = self.speed_estimation
-            speed_worker = (
-                resources.enter_context(
-                    ThreadPoolExecutor(
-                        max_workers=1,
-                        thread_name_prefix="speed",
-                        initializer=self.configure_speed_worker,
-                    )
-                )
-                if speed is not None
-                else None
-            )
 
             def analyze() -> None:
-                speed_result = None
-                if speed is not None and speed_worker is not None:
-                    speed_result = speed_worker.submit(speed.estimate_latest)
                 submit().result()
-                if speed_result is not None:
-                    speed_result.result()
+                if self.flush_inputs is not None:
+                    self.flush_inputs()
                 self.decide_and_output()
 
             yield analyze
+
+    def input_updated(self) -> None:
+        if self.collector.refresh_speed() and self._async_active:
+            self.decide_and_output()
 
     def decide_and_output(self) -> None:
         self.decider.decide()

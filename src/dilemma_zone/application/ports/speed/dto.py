@@ -1,6 +1,6 @@
 """영상 속도 추정에 사용할 촬영 구간."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from dilemma_zone.application.ports.camera.dto import CameraFrame
 from dilemma_zone.application.ports.common.dto import Observation, ObservationMeta
@@ -16,6 +16,7 @@ class CenterFrameSpeed(Observation[float]):
         Observation.__post_init__(self)
         if type(self.lookahead_ns) is not int or self.lookahead_ns < 0:
             raise ValueError("speed lookahead must be nonnegative integer nanoseconds")
+        object.__setattr__(self, "meta", replace(self.meta, lookahead_ns=self.lookahead_ns))
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

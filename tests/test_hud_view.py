@@ -7,7 +7,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import get_ident
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from simulation_fixtures import ManualClock, SyntheticCamera, synthetic_observations
 
@@ -18,6 +18,7 @@ from dilemma_zone.adapters.outbound.model_inference.traffic.onnx import (
     SignalDetection,
     TrafficResult,
 )
+from dilemma_zone.adapters.outbound.view.port import HudDisplayPort
 from dilemma_zone.application.driving_state import (
     DecisionDiagnostics,
     DilemmaZoneDecision,
@@ -31,6 +32,7 @@ from dilemma_zone.application.ports.common.dto import (
     Observation,
     SignalColor,
 )
+from dilemma_zone.application.ports.inbound import ReadDrivingStatePort
 from dilemma_zone.application.ports.model_inference.dto import PerceptionObservations
 from dilemma_zone.application.ports.speed.dto import CenterFrameSpeed
 from dilemma_zone.application.state_store import DrivingStateStore
@@ -76,7 +78,8 @@ class ViewConfigurationTests(unittest.TestCase):
         observed: list[int] = []
         with ExitStack() as resources:
             adapters = build_adapters(settings, resources=resources)
-            runtime = build_application(adapters, settings).runtime
+            app = build_application(adapters, settings)
+            state_reader = Mock(spec=ReadDrivingStatePort, wraps=app.store)
 
             def render(state: DrivingState) -> None:
                 self.assertEqual(get_ident(), main_thread)
@@ -84,9 +87,12 @@ class ViewConfigurationTests(unittest.TestCase):
                 if not observed or observed[-1] != state.frame_sequence:
                     observed.append(state.frame_sequence)
 
+            display = Mock(spec=HudDisplayPort)
+            display.render.side_effect = render
             result = run_visual(
-                runtime,
-                render=render,
+                app.runtime,
+                state_reader=state_reader,
+                display=display,
                 poll=lambda: True,
                 probe=lambda _: None,
                 frame_count=3,
@@ -95,11 +101,13 @@ class ViewConfigurationTests(unittest.TestCase):
             )
             self.assertEqual(result, 3)
             self.assertEqual(observed, [1, 2, 3])
+            self.assertEqual(state_reader.snapshot.call_count, 3)
 
             # Closing before the first paint must release a synchronous producer.
             count = run_visual(
-                runtime,
-                render=render,
+                app.runtime,
+                state_reader=state_reader,
+                display=display,
                 poll=lambda: False,
                 probe=lambda _: None,
                 frame_count=None,
@@ -253,7 +261,7 @@ class HudComponentsTests(unittest.TestCase):
         image = hud.draw_hud(store.publish_frame(changed), panel)
         self.assertFalse(image[200, 10].any())
 
-    def test_hud_shows_hmm_color_only_on_selected_box_and_preserves_raw_detections(self) -> None:
+    def test_hud_shows_observed_color_only_on_selected_box_and_preserves_raw_detections(self) -> None:
         from dilemma_zone.adapters.outbound.view import hud
 
         now = self.clock.now()
@@ -272,13 +280,13 @@ class HudComponentsTests(unittest.TestCase):
         self.assertEqual(draw.call_args.args[1], [raw, replace(target, label="yellow", score=0.65)])
         self.assertEqual(result.detections[1], target)
 
-    def test_first_stop_or_go_survives_recalculation_and_red_until_zero(self):
-        for first in (Judgement.STOP_ONLY, Judgement.PASS_ONLY):
+    def test_first_stop_or_go_is_held_for_five_seconds(self):
+        for first in (Judgement.STOP, Judgement.GO):
             with self.subTest(first=first):
-                self._check_first_yellow_until_zero(first)
+                self._check_first_yellow_hold(first)
 
-    def _check_first_yellow_until_zero(self, first):
-        from dilemma_zone.adapters.outbound.view.hud import StatusPanel
+    def _check_first_yellow_hold(self, first):
+        from dilemma_zone.adapters.outbound.view.hud import StatusPanel, VERDICTS
 
         now = self.clock.now()
         obs = synthetic_observations(now, session_id=self.state.session_id)
@@ -288,12 +296,13 @@ class HudComponentsTests(unittest.TestCase):
         store.publish_perception(perception, (), 1, ())
 
         def commit(judgement, event):
+            at = self.clock.now()
             decision = DilemmaZoneDecision(
                 observation_version=store.snapshot().observation_version,
                 context=obs.context,
                 yellow_event_id=event,
-                decided_at=now,
-                valid_until=replace(now, ns=now.ns + 10**9),
+                decided_at=at,
+                valid_until=replace(at, ns=at.ns + 10**9),
                 judgement=judgement,
                 notification=NotificationIntent.CLEAR,
                 issues=(),
@@ -304,9 +313,21 @@ class HudComponentsTests(unittest.TestCase):
             return StatusPanel.read(store.snapshot(), self.clock.now(), self.validator)
 
         event = obs.signal.value.yellow_event_id
-        commit(Judgement.BOTH, event)
+        commit(Judgement.NEITHER, event)
         self.assertFalse(store.snapshot().yellow_result.committed)
+        self.assertEqual(VERDICTS[panel().judgement][0], "NEITHER")
+        self.assertIsNone(store.snapshot().displayed_decision)
+        expired = StatusPanel.read(
+            store.snapshot(), replace(now, ns=now.ns + 10**9 + 1), self.validator
+        )
+        self.assertIsNone(expired.judgement)
+        commit(Judgement.UNDETERMINED, event)
+        self.assertIsNone(panel().judgement)
         commit(first, event)
+        self.assertEqual(
+            VERDICTS[panel().judgement][0],
+            "STOP" if first == Judgement.STOP else "GO",
+        )
         store.publish_speed(replace(obs.speed, value=8))
         self.assertIsNone(store.snapshot().current_decision(now))
         self.assertEqual(panel().judgement, first)
@@ -327,7 +348,6 @@ class HudComponentsTests(unittest.TestCase):
         commit(Judgement.OUT_OF_SCOPE, None)
         self.clock.advance(2 * 10**9)
         self.assertEqual(panel().judgement, first)
-        self.assertIsNotNone(panel().yellow_result_age)
         store.publish_speed(None)
         self.assertEqual(panel().judgement, first)
         store.publish_speed(
@@ -341,7 +361,17 @@ class HudComponentsTests(unittest.TestCase):
         store.publish_speed(replace(obs.speed, value=0))
         self.assertEqual(store.snapshot().yellow_result.released, "stopped")
         store.publish_speed(obs.speed)
-        self.assertIsNone(panel().yellow_result_age)
+        self.assertEqual(panel().judgement, first)
+        opposite = Judgement.GO if first == Judgement.STOP else Judgement.STOP
+        commit(opposite, "next-yellow")
+        self.clock.advance(2_999_999_999)
+        self.assertEqual(panel().judgement, first)
+        self.clock.advance(1)
+        self.assertIsNone(panel().judgement)
+        commit(opposite, event)
+        self.assertIsNone(panel().judgement)
+        commit(opposite, "next-yellow")
+        self.assertEqual(panel().judgement, opposite)
 
     def test_yellow_result_resets_for_green_another_target_or_new_yellow(self):
         from dilemma_zone.application.driving_state import YellowResult
@@ -349,7 +379,7 @@ class HudComponentsTests(unittest.TestCase):
         obs = synthetic_observations(self.clock.now())
         signal = obs.signal.value
         saved = YellowResult(
-            obs.context, signal.yellow_event_id, Judgement.BOTH, self.clock.now()
+            obs.context, signal.yellow_event_id, Judgement.NEITHER, self.clock.now()
         )
         red = saved.observe_signal(
             replace(signal, color=SignalColor.RED, yellow_event_id=None)
@@ -402,14 +432,15 @@ class HudComponentsTests(unittest.TestCase):
                 yellow_event_id=None,
                 decided_at=now,
                 valid_until=now,
-                judgement=Judgement.PASS_ONLY,
+                judgement=Judgement.GO,
                 notification=NotificationIntent.CLEAR,
                 issues=(),
             ),
         )
+        state = replace(state, displayed_decision=state.decision)
         status = StatusPanel.read(state, now, self.validator)
         live = {row.name: row for row in status.live}
-        self.assertEqual(status.judgement, Judgement.PASS_ONLY)
+        self.assertEqual(status.judgement, Judgement.GO)
         from dilemma_zone.adapters.outbound.view import hud
 
         with patch.object(hud, "label", wraps=hud.label) as painted:
@@ -422,19 +453,19 @@ class HudComponentsTests(unittest.TestCase):
         self.assertEqual(
             (live["SPEED"].value, live["STOP DIST"].value), ("36.0 km/h", "23.0 m")
         )
-        self.assertIsNone(
+        self.assertEqual(
             StatusPanel.read(
                 replace(state, observation_version=1), now, self.validator
-            ).judgement
+            ).judgement, Judgement.GO
         )
-        self.clock.advance(self.settings.validation.max_age_ns + 1)
+        self.clock.advance(max(self.settings.validation.max_age_ns, 5_000_000_000) + 1)
         expired = StatusPanel.read(state, self.clock.now(), self.validator)
         self.assertIsNone(expired.judgement)
         self.assertEqual(
             [row.status for row in expired.live if row.name in ("SPEED", "STOP DIST")],
             ["STALE", "STALE"],
         )
-        self.assertEqual(expired.last, Judgement.PASS_ONLY)
+        self.assertEqual(expired.last, Judgement.GO)
 
     def test_last_decision_uses_frozen_values_while_live_inputs_recover(self) -> None:
         from dilemma_zone.adapters.outbound.view.hud import StatusPanel

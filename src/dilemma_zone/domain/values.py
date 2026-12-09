@@ -2,9 +2,8 @@ from enum import StrEnum
 
 
 class Judgement(StrEnum):
-    STOP_ONLY = "stop_only"
-    PASS_ONLY = "pass_only"
-    BOTH = "both"
+    STOP = "stop"
+    GO = "go"
     NEITHER = "neither"
     UNDETERMINED = "undetermined"
     OUT_OF_SCOPE = "out_of_scope"
@@ -19,15 +18,13 @@ class NotificationIntent(StrEnum):
 def classify_conditions(can_stop: bool | None, can_pass: bool | None) -> Judgement:
     """정지·통과 가능 여부를 판정으로 변환한다.
 
-    두 값이 모두 None이면 판단불가다. 그 밖에는 두 값이 모두 bool이어야 한다.
+    통과가 가능하면 GO, 정지만 가능하면 STOP, 둘 다 불가능하면 NEITHER다.
+    두 값이 모두 None이면 UNDETERMINED다.
     """
     if can_stop is None and can_pass is None:
         return Judgement.UNDETERMINED
     if type(can_stop) is not bool or type(can_pass) is not bool:
         raise ValueError("stop/pass conditions must be two booleans or both unknown")
-    return {
-        (True, False): Judgement.STOP_ONLY,
-        (False, True): Judgement.PASS_ONLY,
-        (True, True): Judgement.BOTH,
-        (False, False): Judgement.NEITHER,
-    }[can_stop, can_pass]
+    if can_pass:
+        return Judgement.GO
+    return Judgement.STOP if can_stop else Judgement.NEITHER

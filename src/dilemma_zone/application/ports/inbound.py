@@ -1,4 +1,4 @@
-"""런타임이 수집·추론·판정·알림·출력을 요청하는 포트."""
+"""구동 어댑터가 유스케이스를 실행하거나 주행상태를 조회하는 포트."""
 
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future
@@ -15,6 +15,8 @@ class CollectHardwarePort(Protocol):
 
     모델 실행과 독립적으로 호출할 수 있다. 수집 후의 주행상태를 반환한다.
     """
+
+    def refresh_speed(self) -> bool: ...
 
     def capture(self, limit: int | None = None) -> Iterator[DrivingState]:
         """카메라 입력을 한 번 읽고, 순회하면서 프레임 참조를 담은 스냅샷을 게시한다."""
@@ -40,16 +42,6 @@ class InferModelsPort(Protocol):
         ...
 
 
-class EstimateVideoSpeedPort(Protocol):
-    """캡처와 독립적으로 준비된 영상 구간의 속도를 갱신한다."""
-
-    def offer(self, frame: CameraFrame) -> None: ...
-
-    def estimate_latest(self) -> bool:
-        """새 구간의 추정 결과를 상태에 반영했으면 True를 반환한다."""
-        ...
-
-
 class DecideDilemmaZonePort(Protocol):
     """현재 관측으로 판정과 알림 상태를 정하고 최신 주행상태를 반환한다(UC-02).
 
@@ -68,6 +60,12 @@ class DeliverNotificationPort(Protocol):
     """
 
     def deliver(self) -> DeliveryReceipt | None: ...
+
+
+class ReadDrivingStatePort(Protocol):
+    """화면 표시에 사용할 최신 불변 주행상태를 제공한다."""
+
+    def snapshot(self) -> DrivingState: ...
 
 
 class OutputDrivingStatePort(Protocol):

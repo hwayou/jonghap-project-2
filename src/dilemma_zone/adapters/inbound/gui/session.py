@@ -5,7 +5,9 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from time import sleep
 
+from dilemma_zone.adapters.outbound.view.port import HudDisplayPort
 from dilemma_zone.application.driving_state import DrivingState
+from dilemma_zone.application.ports.inbound import ReadDrivingStatePort
 
 from ..runtime.driving import DrivingRuntime
 
@@ -13,7 +15,8 @@ from ..runtime.driving import DrivingRuntime
 def run_visual(
     runtime: DrivingRuntime,
     *,
-    render: Callable[[DrivingState], None],
+    state_reader: ReadDrivingStatePort,
+    display: HudDisplayPort,
     poll: Callable[[], bool],
     probe: Callable[[DrivingState], None],
     frame_count: int | None,
@@ -44,9 +47,9 @@ def run_visual(
                 done = session.done()
                 frame_ready = ready.is_set()
                 if not sync or frame_ready:
-                    state = runtime.store.snapshot()
+                    state = state_reader.snapshot()
                 if state is not None:
-                    render(state)
+                    display.render(state)
                 if frame_ready:
                     ready.clear()
                     painted.set()

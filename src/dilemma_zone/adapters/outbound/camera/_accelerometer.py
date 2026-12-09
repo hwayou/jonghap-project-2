@@ -4,13 +4,13 @@ from contextlib import ExitStack
 from time import time_ns
 from typing import Any
 
+from dilemma_zone.adapters.outbound.accelerometer import Vector3
 from dilemma_zone.application.ports.clock.port import ClockPort
 from dilemma_zone.application.ports.common.dto import (
     Observation,
     ObservationMeta,
     TimePoint,
 )
-from dilemma_zone.application.ports.imu.dto import Vector3
 
 
 class RealSenseAccelerometer:

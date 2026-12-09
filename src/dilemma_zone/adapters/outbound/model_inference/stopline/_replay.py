@@ -1,4 +1,4 @@
-"""개발용 녹화 파일에서 정지선까지의 거리와 도달시간을 추정한다."""
+"""평면 도로에서 정지선까지의 거리와 도달시간을 추정한다."""
 
 from dataclasses import replace
 from importlib import import_module
@@ -64,9 +64,9 @@ def _arrival(
                     break
             else:
                 value = distance_m / speed.value
-    eta_meta = observation_meta(
-        request.frame.meta, "eta", "replay-constant-speed-eta", meta.target_id
-    )
+    source = request.frame.meta
+    provider = "replay-constant-speed-eta" if source.origin == "replay" else "constant-speed-eta"
+    eta_meta = observation_meta(source, "eta", provider, meta.target_id)
     if speed is not None:
         eta_meta = replace(
             eta_meta, record_id=f"{eta_meta.record_id}@{speed.meta.record_id}"
@@ -86,7 +86,8 @@ def road_observations(
     np = import_module("numpy")
     source = request.frame.meta
     line_id = f"{approach_id(source)}-line"
-    meta = observation_meta(source, "distance", "replay-flat-road-estimate", line_id)
+    provider = "replay-flat-road-estimate" if source.origin == "replay" else "flat-road-estimate"
+    meta = observation_meta(source, "distance", provider, line_id)
     if (width, height) != (request.frame.rgb.width, request.frame.rgb.height):
         raise ValueError("stop-line mask must use the original frame coordinates")
     x0, x1 = (round(x * width) for x in profile.lane_x)

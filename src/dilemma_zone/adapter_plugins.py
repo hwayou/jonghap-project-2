@@ -12,8 +12,9 @@ from pkgutil import iter_modules
 from typing import cast
 
 from ._adapter_files import load_file_module
+from .adapters.outbound.accelerometer import ReadAccelerationsPort
+from .application.ports.camera.dto import CameraFrame
 from .application.ports.clock.port import ClockPort
-from .application.ports.imu.port import ReadAccelerationsPort
 from .settings import (
     LEGACY_ADAPTER_ROLES,
     AdapterSettings,
@@ -98,6 +99,15 @@ def available_adapters(role: str, *, config_dir: Path | None = None) -> tuple[st
         if separator and name and registered_role in roles:
             selectors.add(name)
     return tuple(sorted(selectors))
+
+
+@dataclass(slots=True)
+class FrameInput:
+    """Session wiring for an adapter that consumes the already captured frames."""
+
+    offer: Callable[[CameraFrame], None]
+    flush: Callable[[], None]
+    updated: Callable[[], None] | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

@@ -14,7 +14,6 @@ from dilemma_zone.application.ports.common.dto import (
     SignalTiming,
     TimePoint,
 )
-from dilemma_zone.application.ports.speed.dto import CenterFrameSpeed
 
 T = TypeVar("T")
 
@@ -46,11 +45,7 @@ def check_speed_skew(
     """속도가 상대 관측보다 과거일 때만 중심 프레임 모델의 고유 지연을 허용한다."""
     if max_speed_skew_ns is not None:
         return SkewCheck(abs(delta_ns), max_speed_skew_ns)
-    allowance = (
-        speed.lookahead_ns
-        if delta_ns > 0 and isinstance(speed, CenterFrameSpeed)
-        else 0
-    )
+    allowance = speed.meta.lookahead_ns if delta_ns > 0 else 0
     return SkewCheck(abs(delta_ns), max_skew_ns + allowance)
 
 

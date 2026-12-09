@@ -12,6 +12,7 @@ from dilemma_zone.application.ports.common.dto import (
 )
 from dilemma_zone.application.ports.evidence.dto import EvidenceRecord
 from dilemma_zone.application.ports.evidence.port import EvidencePort
+from dilemma_zone.application.ports.inbound import ReadDrivingStatePort
 from dilemma_zone.application.ports.model_inference.dto import (
     ModelResult,
     PerceptionObservations,
@@ -31,7 +32,7 @@ from .driving_state import (
 )
 
 
-class DrivingStateStore:
+class DrivingStateStore(ReadDrivingStatePort):
     """같은 세션의 관측·판정·전달 결과를 갱신하고 불변 스냅샷을 제공한다.
 
     상태 잠금은 조회·갱신 중에만 유지한다. 외부 포트를 호출할 때는 상태 잠금을
@@ -118,7 +119,7 @@ class DrivingStateStore:
     def publish_speed(
         self, speed: Observation[float] | None, *, hardware: HardwareState | None = None
     ) -> DrivingState:
-        """선택된 속도 공급원의 관측을 저장한다. 센서 수집 회차는 IMU·오류도 함께 게시한다."""
+        """선택된 속도 공급원의 관측을 저장한다. 센서 수집 회차는 수집 오류도 함께 게시한다."""
         with self._lock:
             state = self._state
             yellow = state.yellow_result
@@ -258,12 +259,26 @@ class DrivingStateStore:
                     decision.judgement,
                     decision.decided_at,
                 )
+            displayed = s.displayed_decision
+            same_event = (
+                displayed is not None
+                and decision.yellow_event_id is not None
+                and displayed.yellow_event_id == decision.yellow_event_id
+                and displayed.decided_at.clock_id == decision.decided_at.clock_id
+            )
+            if (
+                decision.judgement in (Judgement.STOP, Judgement.GO)
+                and not same_event
+                and s.active_display_decision(decision.decided_at) is None
+            ):
+                displayed = decision
             self._state = replace(
                 s,
                 yellow_result=yellow,
                 version=s.version + 1,
                 decision_version=s.decision_version + 1,
                 decision=decision,
+                displayed_decision=displayed,
             )
             return True
 

@@ -54,8 +54,6 @@ class StopLineModelAdapter:
         logits = self._session.run(None, {self._input_name: tensor})[0]
         pixels = processor.mask_bytes(logits)
         meta = model_input.frame.meta
-        # TODO: 실물 입력에서는 선택한 차로의 정지선 마스크와 정렬된 frame.depth로
-        # 정지선까지의 거리(m)를 구한다. 무효 깊이(0)와 보정값, 차량 앞단 기준을 반영한다.
         return StopLineResult(
             model_id=self._model_id,
             model_version=self._version,
@@ -65,7 +63,7 @@ class StopLineModelAdapter:
             observations=road_observations(
                 model_input, pixels, width, height, self._approach, pixel_scale=processor.pixel_scale
             )
-            if self._approach is not None and meta.origin == "replay"
+            if self._approach is not None
             else PerceptionObservations(),
             mask=pixels,
             width=width,

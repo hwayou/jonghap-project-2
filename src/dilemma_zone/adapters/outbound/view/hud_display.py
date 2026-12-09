@@ -28,6 +28,7 @@ from .hud import (
     StatusPanel,
     draw_hud,
 )
+from .port import HudDisplayPort
 
 
 def region_models_for(models: Mapping[str, ModelInferencePort]) -> RegionModels:
@@ -38,7 +39,7 @@ def region_models_for(models: Mapping[str, ModelInferencePort]) -> RegionModels:
     )
 
 
-class HudRenderer:
+class HudRenderer(HudDisplayPort):
     def __init__(
         self,
         present: Callable[[Any], None],

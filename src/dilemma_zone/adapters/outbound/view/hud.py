@@ -17,6 +17,7 @@ from dilemma_zone.application.ports.model_inference.dto import (
 from dilemma_zone.application.ports.model_inference.port import InputRegionProvider
 from dilemma_zone.domain.values import Judgement
 
+from ..common.pixels import resize_rgb
 from .hud_inputs import InputRow, blocker_text, elapsed, input_rows
 
 cv2 = import_module("cv2")
@@ -46,12 +47,9 @@ INPUT_REGIONS = {
     "stopline": ("STOP LINE ROI", STOPLINE),
 }
 VERDICTS = {
-    Judgement.PASS_ONLY: ("GO", MINT),
-    Judgement.STOP_ONLY: ("STOP", RED),
-    Judgement.BOTH: ("BOTH", AMBER),
-    Judgement.NEITHER: ("NEITHER", RED),
-    Judgement.OUT_OF_SCOPE: ("STANDBY", MUTED),
-    Judgement.UNDETERMINED: ("UNKNOWN", AMBER),
+    Judgement.GO: ("GO", MINT),
+    Judgement.STOP: ("STOP", RED),
+    Judgement.NEITHER: ("NEITHER", AMBER),
 }
 
 
@@ -168,7 +166,6 @@ class StatusPanel:
     can_stop: bool | None
     can_pass: bool | None
     blockers: tuple[str, ...]
-    yellow_result_age: str | None = None
     intersection_passed: bool = False
     scope_note: str = ""
     historical: tuple[InputRow, ...] = ()
@@ -188,8 +185,12 @@ class StatusPanel:
         expanded: bool = False,
         scroll: int = 0,
     ) -> "StatusPanel":
-        current = state.current_decision(now)
-        decision = state.decision
+        displayed = state.active_display_decision(now)
+        if displayed is None:
+            current = state.current_decision(now)
+            if current is not None and current.judgement == Judgement.NEITHER:
+                displayed = current
+        decision = displayed or state.decision
         live = input_rows(
             state.observations,
             state,
@@ -260,44 +261,9 @@ class StatusPanel:
                     settings += (
                         f"Yellow remaining: {decision.request.yellow_remaining_s:.2f} s",
                     )
-        yellow = state.yellow_result
-        # 재계산 사이의 짧은 대기, 황색 종료, 적색 전환에는 출처를 표시해 이전 결과를 보여준다.
-        # 실제 UNKNOWN 판정은 황색 중에 계속 표시한다.
-        show_previous = False
-        if yellow and decision and decision.yellow_event_id == yellow.event_id:
-            pending = (
-                current is None
-                and decision.judgement == yellow.judgement
-                and now.clock_id == decision.valid_until.clock_id
-                and decision.decided_at.ns <= now.ns <= decision.valid_until.ns
-            )
-            show_previous = pending or bool(diag and diag.scope_exit == "yellow_ended")
-        judgement = current.judgement if current else None
-        held_age = None
-        passed = state.intersection.passed
-        if passed:
-            judgement = Judgement.OUT_OF_SCOPE
-            scope_note = "Tracked lights absent for 1 s"
-        elif (
-            yellow
-            and yellow.released is not None
-            and decision
-            and decision.yellow_event_id == yellow.event_id
-        ):
-            # 종료된 사건은 다음 판정 작업이 끝날 때까지도 다시 표시하지 않는다.
-            judgement = Judgement.OUT_OF_SCOPE
-            scope_note = "Vehicle stopped" if yellow.released == "stopped" else "Intersection passed"
-        elif (
-            yellow
-            and yellow.released is None
-            and (yellow.committed or yellow.red_seen or show_previous)
-        ):
-            judgement = yellow.judgement
-            held_age = elapsed(yellow.at, now)
         return cls(
-            judgement=judgement,
-            yellow_result_age=held_age,
-            intersection_passed=passed,
+            judgement=displayed.judgement if displayed else None,
+            intersection_passed=state.intersection.passed,
             live=live,
             last=decision.judgement if decision else None,
             last_age=elapsed(decision.decided_at, now) if decision else "",
@@ -314,26 +280,18 @@ class StatusPanel:
 
     def draw(self, image: Frame) -> None:
         status, color = (
-            VERDICTS[self.judgement] if self.judgement is not None else ("WAIT", MUTED)
+            VERDICTS.get(self.judgement, ("STANDBY", MUTED))
         )
         left = HUD_X + 16
         panel(image, HUD_X, 20, HUD_W, 108, color)
-        heading = "DECISION"
-        if self.intersection_passed:
-            heading, status = "INTERSECTION", "PASSED"
-        if self.yellow_result_age is not None:
-            heading = f"YELLOW RESULT   {self.yellow_result_age} ago"
-        label(image, heading, (left, 46), 0.52, MUTED)
+        label(image, "DECISION", (left, 46), 0.52, MUTED)
         label(image, status, (left - 1, 104), 1.62, color, 3)
 
         panel(image, HUD_X, LAST_TOP, HUD_W, LAST_BOTTOM - LAST_TOP, MUTED)
-        caption = (
-            "LATEST CHECK" if self.yellow_result_age is not None else "LAST DECISION"
-        )
+        caption = "DECISION BASIS" if self.judgement is not None else "LATEST CHECK"
         label(image, caption, (left, 164), 0.52, WHITE, 2)
-        last_text = VERDICTS[self.last][0] if self.last is not None else "--"
-        last_text += f"  {self.last_age} ago" if self.last_age else ""
-        fitted(image, last_text, left + 151, 164, 165, 0.43, MUTED)
+        if self.last_age:
+            fitted(image, f"{self.last_age} ago", left + 151, 164, 165, 0.43, MUTED)
         label(
             image, f"CAN STOP   {possibility(self.can_stop)}", (left, 192), 0.52, WHITE
         )
@@ -350,6 +308,8 @@ class StatusPanel:
         if self.interactive:
             label(image, "[D] DETAILS", (left + 228, 222), 0.40, MUTED)
         reasons = self.blockers
+        if self.intersection_passed and self.judgement is None:
+            reasons = ("Intersection passed", *reasons)
         if not reasons:
             if self.last is None:
                 reasons = ("Awaiting first decision",)
@@ -447,9 +407,7 @@ def draw_hud(state: DrivingState, status: StatusPanel, region_models: RegionMode
     if rgb.encoding != "rgb8":
         raise ValueError(f"HUD requires rgb8, got {rgb.encoding}")
     source = np.frombuffer(rgb.data, np.uint8).reshape(rgb.height, rgb.width, 3)
-    image = cv2.cvtColor(
-        cv2.resize(source, SIZE, interpolation=cv2.INTER_LINEAR), cv2.COLOR_RGB2BGR
-    )
+    image = resize_rgb(source, SIZE, swap_rb=True)
     at = frame.meta.aligned_at or frame.meta.source_at
     held: list[str] = []
     if state.perception.overlays:

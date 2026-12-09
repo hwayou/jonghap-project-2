@@ -24,7 +24,6 @@ from dilemma_zone.application.ports.dilemma_zone_conditions.dto import (
     DilemmaZoneResult,
 )
 from dilemma_zone.application.ports.evidence.dto import EvidenceRecord
-from dilemma_zone.application.ports.imu.dto import ImuSample, Vector3
 from dilemma_zone.application.ports.model_inference.dto import (
     ModelInput,
     ModelResult,
@@ -101,17 +100,6 @@ class SyntheticCamera(_SyntheticSensor):
                     height=2,
                     scale_m=0.001,
                 ),
-            ),
-        )
-
-
-class SyntheticImu(_SyntheticSensor):
-    def read_samples(self) -> tuple[ImuSample, ...]:
-        return (
-            ImuSample(
-                meta=self._next_meta("imu"),
-                acceleration_mps2=Vector3(x=0.0, y=0.0, z=0.0),
-                angular_velocity_rad_s=Vector3(x=0.0, y=0.0, z=0.0),
             ),
         )
 
@@ -314,10 +302,6 @@ def build_clock(context: AdapterContext) -> ManualClock:
 
 def build_camera(context: AdapterContext) -> SyntheticCamera:
     return SyntheticCamera(context.clock, context.session_id)
-
-
-def build_imu(context: AdapterContext) -> SyntheticImu:
-    return SyntheticImu(context.clock, context.session_id)
 
 
 def build_speed(context: AdapterContext) -> ReplayObservations:
