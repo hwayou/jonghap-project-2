@@ -146,7 +146,9 @@ class ObservationValidator:
                 or at.ns > meta.received_at.ns
             ):
                 errors.append(Issue(code="future_input", detail=name))
-            elif now.ns - at.ns > self.policy.max_age_ns:
+            elif now.ns - at.ns > self.policy.max_age_ns or (
+                meta.valid_until is not None and now.ns > meta.valid_until.ns
+            ):
                 errors.append(Issue(code="expired_input", detail=name))
         if errors:
             if required:

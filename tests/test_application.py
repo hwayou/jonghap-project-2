@@ -185,7 +185,7 @@ class ApplicationTests(unittest.TestCase):
     def codes(self) -> set[str]:
         return {issue.code for issue in present(self.store.snapshot().decision).issues}
 
-    def test_hmm_preserves_yellow_decision_and_original_deadline_through_noise(self) -> None:
+    def test_first_yellow_reaches_decision_and_keeps_its_deadline_after_noise(self) -> None:
         tracker = SignalTargetTracker(SignalTargetSettings(), replay_yellow_duration_s=3)
         self.camera.captured_at = self.clock.now
         decisions = []
@@ -205,12 +205,14 @@ class ApplicationTests(unittest.TestCase):
             self.store.publish_speed(Observation(value=10., meta=meta))
             self.store.publish_perception(replace(observed, motion=motion), (), n, ())
             decisions.append(present(self.decider.decide().decision))
-        for i, decision in enumerate(decisions[3:7]):
+        for i in (2, 3, 4, 6):
+            decision = decisions[i]
             self.assertEqual(decision.judgement, Judgement.STOP)
             self.assertEqual(decision.yellow_event_id, "S1:frame-3")
-            self.assertAlmostEqual(present(decision.request).yellow_remaining_s, 2.9 - i * 0.1)
-        self.assertEqual(decisions[-1].judgement, Judgement.OUT_OF_SCOPE)
-        self.assertIsNone(decisions[-1].yellow_event_id)
+            self.assertAlmostEqual(present(decision.request).yellow_remaining_s, 3.0 - (i - 2) * 0.1)
+        for i in (0, 1, 5, 7, 8):
+            self.assertEqual(decisions[i].judgement, Judgement.OUT_OF_SCOPE)
+            self.assertIsNone(decisions[i].yellow_event_id)
 
     def test_deceleration_policy_is_queried_once_and_preserved_in_evidence(
         self,

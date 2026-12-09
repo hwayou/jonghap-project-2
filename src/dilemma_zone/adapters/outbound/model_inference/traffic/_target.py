@@ -24,12 +24,13 @@ from dilemma_zone.application.ports.model_inference.dto import (
 from dilemma_zone.settings import SignalTargetSettings
 
 from .._observations import approach_id, observation_meta
-from ._hmm import COLORS, SignalColorHMM
 
 if TYPE_CHECKING:
     from dilemma_zone.application.ports.model_inference.dto import SignalDetection
 
 type Box = tuple[float, float, float, float]
+COLORS = (SignalColor.RED, SignalColor.YELLOW, SignalColor.GREEN)
+YELLOW_MEMORY_NS = 3_000_000_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +114,7 @@ class SignalTargetTracker:
         self._source: tuple[str, str, str, str | None, str | None, str, str] | None = None
         self._sequence = 0
         self._source_ns = -1
+        self._track_ns = -1
         self._lights = _LightTracks()
         self.light_tracks: LightTracks | None = None
         self._track = 0
@@ -120,10 +122,9 @@ class SignalTargetTracker:
 
     def _forget(self) -> None:
         self._box: Box | None = None
-        self._filter = SignalColorHMM(self.settings)
         self._matched_ns = -1
         self._last_green: tuple[int, TimePoint] | None = None
-        self._onset: YellowOnset | None = None
+        self._last_color: SignalColor | None = None
         self._yellow: YellowOnset | None = None
         self._last_observation: PerceptionObservations | None = None
         self.target_index: int | None = None
@@ -158,22 +159,25 @@ class SignalTargetTracker:
             else request.sequence
         )
         ns = meta.source_at.ns
-        if source != self._source or seq <= self._sequence or ns < self._source_ns:
-            self._lights.boxes.clear()
         track_at = meta.source_at if meta.origin == "replay" else at
+        reset = (
+            source != self._source or seq <= self._sequence
+            or ns < self._source_ns or track_at.ns < self._track_ns
+        )
+        if reset:
+            self._lights.boxes.clear()
         self.light_tracks = self._lights.update(detections, track_at)
         hold_ns = round(self.settings.signal_hold_s * 1e9)
         age_ns = ns - self._matched_ns
         if (
-            source != self._source
-            or seq <= self._sequence
-            or ns < self._source_ns
+            reset
             or ns - self._source_ns > hold_ns
             or (age_ns > hold_ns and self._last_observation is None)
             or age_ns > hold_ns + round(self.settings.signal_reacquire_grace_s * 1e9)
         ):
             self._forget()
         self._source, self._sequence, self._source_ns = source, seq, ns
+        self._track_ns = track_at.ns
         candidates = [
             index
             for index, d in enumerate(detections)
@@ -186,6 +190,7 @@ class SignalTargetTracker:
                 i for i, d in enumerate(detections) if _near_same_size(self._box, d.box_xyxy, radius)
             ]
         raw = SignalColor.UNKNOWN
+        score = None
         self.target_index = None
         issue = None
         if not candidates:
@@ -205,30 +210,27 @@ class SignalTargetTracker:
         else:
             self.target_index = candidates[0]
             raw = SignalColor(detection.label)
-            previous_color = self._filter.color
-            dt_s = 0.0 if self._box is None else (ns - self._matched_ns) / 1e9
+            score = detection.score
             if self._box is None:
                 self._track += 1
             self._box, self._matched_ns = detection.box_xyxy, ns
-            self._filter.update(raw, detection.score, dt_s)
-            stamp = meta.source_at if meta.origin == "replay" else at
-            if raw == SignalColor.YELLOW and previous_color == SignalColor.GREEN and self._last_green:
-                green_seq, green_stamp = self._last_green
-                gap = stamp.ns - green_stamp.ns
-                if green_stamp.clock_id == stamp.clock_id and 0 <= gap <= hold_ns:
-                    self._onset = YellowOnset(
-                        f"S{self._track}:{meta.record_id}", stamp, 0 if seq == green_seq + 1 else gap
-                    )
-            self._last_green = (seq, stamp) if raw == self._filter.color == SignalColor.GREEN else None
-            if self._filter.color == SignalColor.YELLOW:
-                if previous_color != SignalColor.YELLOW:
-                    self._yellow = self._onset
-            else:
+            # 연속 황색에는 원래 시작 시각을 유지해 황색 시간이 다시 시작되지 않도록 한다.
+            if (
+                self._yellow is not None
+                and track_at.ns - self._yellow.first_yellow.ns >= YELLOW_MEMORY_NS
+                and (raw != SignalColor.YELLOW or self._last_color != SignalColor.YELLOW)
+            ):
                 self._yellow = None
-            if self._filter.color == SignalColor.UNKNOWN:
-                issue = Issue(code="pending_signal_transition", detail="insufficient color evidence")
-        if raw in (SignalColor.GREEN, SignalColor.RED):
-            self._onset = None
+            if raw == SignalColor.YELLOW and self._yellow is None:
+                uncertainty = 0
+                if self._last_green is not None:
+                    green_seq, green_stamp = self._last_green
+                    gap = track_at.ns - green_stamp.ns
+                    if seq > green_seq + 1 and 0 <= gap <= hold_ns:
+                        uncertainty = gap
+                self._yellow = YellowOnset(f"S{self._track}:{meta.record_id}", track_at, uncertainty)
+            self._last_green = (seq, track_at) if raw == SignalColor.GREEN else None
+            self._last_color = raw
 
         approach = approach_id(meta)
         # 추적용 박스는 잠시 기억해도 이번 프레임에서 확인 못 한 신호 ID·색은 게시하지 않는다.
@@ -248,18 +250,17 @@ class SignalTargetTracker:
             if issue.code != "signal_not_found":
                 self._last_observation = None
                 self._last_green = None
-                self._onset = None
             return PerceptionObservations(
                 direction=direction,
                 signal=Observation(value=None, meta=signal_meta, issues=(issue,)),
             )
         assert signal_id is not None
-        onset = self._yellow
+        onset = self._yellow if raw == SignalColor.YELLOW else None
         signal = SignalState(
             approach_id=approach,
             movement=context.movement,
             signal_id=signal_id,
-            color=self._filter.color,
+            color=raw,
             yellow_event_id=onset.event_id if onset else None,
             yellow_started_at=onset.first_yellow if onset else None,
             yellow_start_uncertainty_ns=onset.uncertainty_ns if onset else 0,
@@ -267,7 +268,7 @@ class SignalTargetTracker:
         self._last_observation = PerceptionObservations(
             direction=direction,
             signal=Observation(
-                value=signal, meta=replace(signal_meta, confidence=self._filter.posterior[signal.color])
+                value=signal, meta=replace(signal_meta, confidence=score)
             ),
             timing=Observation(
                 value=SignalTiming(

@@ -18,6 +18,7 @@ from dilemma_zone.application.ports.model_inference.dto import (
 from dilemma_zone.settings import ReplayApproach
 
 from .._observations import approach_id, observation_meta
+from ._distance_filter import StopLineDistanceFilter
 
 
 def _arrival(
@@ -66,7 +67,9 @@ def _arrival(
                 value = distance_m / speed.value
     source = request.frame.meta
     provider = "replay-constant-speed-eta" if source.origin == "replay" else "constant-speed-eta"
-    eta_meta = observation_meta(source, "eta", provider, meta.target_id)
+    eta_meta = replace(
+        observation_meta(source, "eta", provider, meta.target_id), valid_until=meta.valid_until
+    )
     if speed is not None:
         eta_meta = replace(
             eta_meta, record_id=f"{eta_meta.record_id}@{speed.meta.record_id}"
@@ -82,6 +85,7 @@ def road_observations(
     profile: ReplayApproach,
     *,
     pixel_scale: float = 1.0,
+    distance_filter: StopLineDistanceFilter | None = None,
 ) -> PerceptionObservations:
     np = import_module("numpy")
     source = request.frame.meta
@@ -106,19 +110,21 @@ def road_observations(
                 code="ambiguous_stop_line", detail="multiple separated stop-line bands"
             )
         )
-        return PerceptionObservations(
-            motion=MotionObservations(
-                distance=Observation(value=None, meta=meta, issues=(issue,))
-            )
+        distance: Observation[float] = Observation(value=None, meta=meta, issues=(issue,))
+    else:
+        distance_m = max(
+            0.0,
+            profile.height_times_focal_m_px * pixel_scale / (float(rows[-1]) - horizon)
+            - profile.front_offset_m,
         )
-    distance_m = max(
-        0.0,
-        profile.height_times_focal_m_px * pixel_scale / (float(rows[-1]) - horizon)
-        - profile.front_offset_m,
+        distance = Observation(value=distance_m, meta=meta)
+    if distance_filter is not None:
+        distance = distance_filter.update(distance, source, (width, height, pixel_scale))
+    arrival = (
+        _arrival(request, profile, distance.value, distance.meta)
+        if distance.value is not None
+        else None
     )
     return PerceptionObservations(
-        motion=MotionObservations(
-            distance=Observation(value=distance_m, meta=meta),
-            arrival_time=_arrival(request, profile, distance_m, meta),
-        )
+        motion=MotionObservations(distance=distance, arrival_time=arrival)
     )

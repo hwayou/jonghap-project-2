@@ -50,6 +50,7 @@ def issue_status(issues: list[Issue]) -> str:
         "future_input": "FUTURE",
         "signal_not_found": "MISS",
         "stop_line_not_found": "MISS",
+        "predicted_stop_line_passed": "PASSED",
         "ambiguous_signal": "AMBIG",
         "ambiguous_stop_line": "AMBIG",
         "unsupported_signal": "UNKNOWN",
@@ -192,6 +193,12 @@ def input_rows(
                 name = "SPEED KF+IMU"
             elif observation.meta.provider_id == "imu-speed":
                 name = "SPEED IMU"
+        if (
+            field == "distance"
+            and observation is not None
+            and observation.meta.provider_id == "stop-line-kalman-prediction"
+        ):
+            name = "STOP DIST KF"
         return InputRow(
             name,
             text,
@@ -276,5 +283,6 @@ def blocker_text(
     return {
         "unknown_context": "Approach / target not identified",
         "unconfirmed_yellow_start": "Yellow transition not confirmed",
+        "predicted_stop_line_passed": "Stop line passed (estimated)",
         "recovery_window_exceeded": "Input recovery window exceeded",
     }.get(issue.code, f"{issue.code.replace('_', ' ')}: {issue.detail}")

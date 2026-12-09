@@ -104,6 +104,7 @@ class ObservationMeta:
     다른 시계에서 측정했으면 공통 시계로 환산한 측정 시각을 aligned_at에 담는다.
     record_id는 개별 표본을, target_id는 그 표본이 가리키는 신호나 정지선을
     식별한다. confidence가 있으면 0부터 1까지의 유한한 값이어야 한다.
+    valid_until은 관측에 별도 만료 시각이 있을 때 공통 시계 기준으로 지정한다.
     """
 
     session_id: str
@@ -118,6 +119,7 @@ class ObservationMeta:
     configuration_id: str | None = None
     calibration_id: str | None = None
     lookahead_ns: int = 0
+    valid_until: TimePoint | None = None
 
     def __post_init__(self) -> None:
         if not all(
@@ -126,6 +128,11 @@ class ObservationMeta:
             raise ValueError("observation requires session, record and provider IDs")
         if type(self.lookahead_ns) is not int or self.lookahead_ns < 0:
             raise ValueError("observation lookahead must be nonnegative integer nanoseconds")
+        at = self.aligned_at or self.source_at
+        if self.valid_until is not None and (
+            self.valid_until.clock_id != at.clock_id or self.valid_until.ns < at.ns
+        ):
+            raise ValueError("valid_until must use the observation clock and follow the observation time")
         if self.confidence is not None and (
             not isfinite(self.confidence) or not 0 <= self.confidence <= 1
         ):

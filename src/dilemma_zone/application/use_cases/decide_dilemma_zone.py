@@ -256,6 +256,9 @@ class DilemmaZoneDecisionService(DecideDilemmaZonePort):
             min(t.ns for t in times) + self.validation.max_age_ns,
             yellow_ends_at_ns - 1,
         )
+        distance = calculation_input.observations.motion.distance
+        if distance is not None and distance.meta.valid_until is not None:
+            valid_until_ns = min(valid_until_ns, distance.meta.valid_until.ns)
 
         try:
             result = self._calculate_conditions(calculation_input)

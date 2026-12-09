@@ -4,15 +4,21 @@ from dataclasses import replace
 from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from simulation_fixtures import ManualClock, SyntheticCamera
 
 from dilemma_zone.adapter_factory import build_adapters
 from dilemma_zone.adapter_plugins import AdapterContext
-from dilemma_zone.adapters.outbound.model_inference.stopline._replay import (
-    road_observations,
+from dilemma_zone.adapters.outbound.deceleration.fixed import FixedDecelerationAdapter
+from dilemma_zone.adapters.outbound.dilemma_zone_conditions.kinematic import KinematicConditions
+from dilemma_zone.adapters.outbound.evidence.none import DiscardEvidence
+from dilemma_zone.adapters.outbound.model_inference.stopline._distance_filter import (
+    StopLineDistanceFilter,
 )
+from dilemma_zone.adapters.outbound.model_inference.stopline._replay import road_observations
+from dilemma_zone.adapters.outbound.model_inference.stopline.onnx import StopLineModelAdapter
 from dilemma_zone.adapters.outbound.model_inference.traffic._target import (
     SignalTargetTracker,
 )
@@ -27,6 +33,10 @@ from dilemma_zone.application.ports.common.dto import (
 )
 from dilemma_zone.application.ports.model_inference.dto import ModelInput
 from dilemma_zone.application.ports.speed.dto import CenterFrameSpeed
+from dilemma_zone.application.state_store import DrivingStateStore
+from dilemma_zone.application.use_cases.decide_dilemma_zone import DilemmaZoneDecisionService
+from dilemma_zone.domain.notification_policy import NotificationPolicy
+from dilemma_zone.domain.values import Judgement
 from dilemma_zone.settings import ReplayApproach, SignalTargetSettings, read_settings
 
 TARGET = SignalTargetSettings(signal_roi=(0.4, 0.3, 0.6, 0.5))
@@ -114,9 +124,8 @@ class ReplayApproachTests(unittest.TestCase):
         self.assertEqual(first.direction.value.signal_id, first.signal.value.signal_id)
         self.assertEqual(first.timing.value.yellow_duration_s, 3)
         self.assertEqual(first.timing.meta.provider_id, "clip-assumption")
-        self.assertAlmostEqual(first.signal.meta.confidence, 1 / 3 + 0.9 * (0.90 - 1 / 3))
-        tracker.observe(request(2), (detection("yellow"),))
-        second = tracker.observe(request(3), (detection("yellow"),))
+        self.assertEqual(first.signal.meta.confidence, 0.9)
+        second = tracker.observe(request(2), (detection("yellow"),))
         assert second.signal and second.signal.value
         yellow = second.signal.value
         self.assertEqual(yellow.yellow_started_at, request(2).frame.meta.source_at)
@@ -142,17 +151,14 @@ class ReplayApproachTests(unittest.TestCase):
             yellow_elapsed_ns(slow, TimePoint(clock_id="app", ns=20_010_000_000)),
             310_000_000,
         )
-        pending = tracker.observe(request(6), (detection("red"),))
-        self.assertEqual(pending.signal.value, yellow)
-        tracker.observe(request(7), (detection("red"),))
-        confirmed = tracker.observe(request(8), (detection("red"),))
-        assert confirmed.signal and confirmed.signal.value
-        self.assertEqual(confirmed.signal.value.color, SignalColor.RED)
-        self.assertIsNone(confirmed.signal.value.yellow_event_id)
+        for n in range(6, 9):
+            red = tracker.observe(request(n), (detection("red"),)).signal.value
+            self.assertEqual(red.color, SignalColor.RED)
+            self.assertIsNone(red.yellow_event_id)
         reset = tracker.observe(request(14), (detection("yellow"),))
         assert reset.signal and reset.signal.value
         self.assertNotEqual(reset.signal.value.signal_id, yellow.signal_id)
-        self.assertIsNone(reset.signal.value.yellow_started_at)
+        self.assertEqual(reset.signal.value.yellow_started_at, request(14).frame.meta.source_at)
 
     def test_skipped_capture_bounds_onset_and_unsupported_labels_remain_unknown(
         self,
@@ -161,8 +167,7 @@ class ReplayApproachTests(unittest.TestCase):
             TARGET, replay_yellow_duration_s=PROFILE.yellow_duration_s
         )
         tracker.observe(request(1), (detection("green"),))
-        tracker.observe(request(3, sequence=2), (detection("yellow"),))
-        skipped = tracker.observe(request(4, sequence=3), (detection("yellow"),))
+        skipped = tracker.observe(request(3, sequence=2), (detection("yellow"),))
         assert skipped.signal and skipped.signal.value
         self.assertEqual(skipped.signal.value.color, SignalColor.YELLOW)
         self.assertEqual(skipped.signal.value.yellow_started_at, request(3).frame.meta.source_at)
@@ -201,28 +206,44 @@ class ReplayApproachTests(unittest.TestCase):
         self.assertEqual(ambiguous.signal.issues[0].code, "ambiguous_signal")
         self.assertIsNone(tracker.target_index)
         other = tracker.observe(request(11), (detection("yellow"),))
-        self.assertIsNone(other.signal.value.yellow_started_at)
+        self.assertEqual(other.signal.value.yellow_started_at, request(11).frame.meta.source_at)
         self.assertNotEqual(other.signal.value.signal_id, "S1")
 
-    def test_hmm_filters_outliers_and_accepts_sustained_changes_for_every_color(self) -> None:
-        for initial in ("green", "yellow", "red"):
-            for changed in {"green", "yellow", "red"} - {initial}:
-                with self.subTest(initial=initial, changed=changed):
-                    tracker = SignalTargetTracker(TARGET)
-                    for n in range(1, 6):
-                        tracker.observe(request(n), (detection(initial),))
-                    outlier = replace(detection(changed), score=0.99)
-                    noisy = tracker.observe(request(6), (outlier,))
-                    self.assertEqual(noisy.signal.value.color, initial)
-                    clean = tracker.observe(request(7), (detection(initial),))
-                    self.assertEqual(clean.signal.value.color, initial)
-                    self.assertGreater(clean.signal.meta.confidence, noisy.signal.meta.confidence)
-                    for n in range(8, 12):
-                        changed_obs = tracker.observe(request(n), (detection(changed),))
-                    self.assertEqual(changed_obs.signal.value.color, changed)
+    def test_first_yellow_is_immediate_and_reused_through_color_noise_until_deadline(self):
+        tracker = SignalTargetTracker(TARGET)
+
+        def read(n, color):
+            hit = replace(detection(color), score=0.53)
+            observation = tracker.observe(request(n), (hit,)).signal
+            self.assertEqual(observation.value.color, color)
+            self.assertEqual(observation.meta.confidence, hit.score)
+            return observation.value
+
+        first = read(1, "yellow")
+        self.assertEqual(first.yellow_event_id, "S1:frame-1")
+        self.assertEqual(first.yellow_started_at, request(1).frame.meta.source_at)
+        self.assertIsNone(read(2, "red").yellow_event_id)
+        self.assertEqual(read(3, "yellow"), first)
+        self.assertIsNone(read(4, "green").yellow_started_at)
+        self.assertEqual(read(5, "yellow"), first)
+        for n in range(6, 29):
+            self.assertIsNone(read(n, "red").yellow_event_id)
+        self.assertEqual(read(29, "yellow"), first)
+        self.assertIsNone(read(30, "green").yellow_event_id)
+        new = read(31, "yellow")
+        self.assertEqual(new.signal_id, first.signal_id)
+        self.assertEqual(new.yellow_event_id, "S1:frame-31")
+        self.assertEqual(new.yellow_started_at, request(31).frame.meta.source_at)
+
+    def test_continuous_yellow_past_three_seconds_does_not_restart(self):
+        tracker = SignalTargetTracker(TARGET)
+        first = tracker.observe(request(1), (detection("yellow"),)).signal.value
+        for n in range(2, 36):
+            current = tracker.observe(request(n), (detection("yellow"),)).signal.value
+            self.assertEqual(current, first)
 
     def test_reacquisition_grace_retains_identity_but_does_not_publish_stale_color(self) -> None:
-        for reacquire, expected_event in ((True, "S1:frame-3"), (False, None)):
+        for reacquire, expected_event in ((True, "S1:frame-3"), (False, "S2:frame-14")):
             with self.subTest(reacquire=reacquire):
                 tracker = SignalTargetTracker(TARGET, replay_yellow_duration_s=3)
                 tracker.observe(request(1), (detection("green"),))
@@ -240,29 +261,14 @@ class ReplayApproachTests(unittest.TestCase):
                 if reacquire:
                     self.assertEqual(resumed.signal.value.yellow_started_at, yellow.yellow_started_at)
 
-    def test_hmm_uses_score_and_time_between_observations(self) -> None:
-        def changed_probability(gap, score):
-            tracker = SignalTargetTracker(TARGET)
-            tracker.observe(request(1), (detection("green"),))
-            tracker.observe(request(1 + gap), (replace(detection("red"), score=score),))
-            return tracker._filter.posterior[SignalColor.RED]
-
-        self.assertLess(changed_probability(1, 0.4), changed_probability(1, 0.9))
-        self.assertLess(changed_probability(1, 0.9), changed_probability(3, 0.9))
-
-    def test_hmm_settings_from_toml_and_invalid_probabilities(self) -> None:
+    def test_legacy_hmm_keys_do_not_affect_tracking_settings(self):
         base = Path(__file__).with_name("fixtures").joinpath("simulation.toml").read_text()
         with TemporaryDirectory() as folder:
             path = Path(folder) / "config.toml"
-            path.write_text(base + "\n[signal_target]\nhmm_memory_s=1.2\n"
+            path.write_text(base + "\n[signal_target]\nsignal_hold_s=0.25\nhmm_memory_s=1.2\n"
                             "hmm_observation_accuracy=0.85\nhmm_switch_probability=0.76\n")
             settings = read_settings(path).signal_target
-            self.assertEqual((settings.hmm_memory_s, settings.hmm_observation_accuracy,
-                              settings.hmm_switch_probability), (1.2, 0.85, 0.76))
-            for key, value in (("hmm_memory_s", 0), ("hmm_observation_accuracy", 1),
-                               ("hmm_switch_probability", 0.5)):
-                with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
-                    replace(settings, **{key: value})
+            self.assertEqual(settings, SignalTargetSettings(signal_hold_s=0.25))
 
     @unittest.skipUnless(find_spec("numpy"), "requires CPU model dependencies")
     def test_same_view_resized_preserves_stop_line_distance(self) -> None:
@@ -380,6 +386,180 @@ class ReplayApproachTests(unittest.TestCase):
         self.assertEqual(obs.signal.value.yellow_started_at, request(2).frame.meta.aligned_at)
         self.assertIsNotNone(obs.signal.value.yellow_event_id)
 
+    @unittest.skipUnless(find_spec("numpy"), "requires CPU model dependencies")
+    def test_live_stop_line_and_yellow_timing_reach_stop_decision(self):
+        settings = read_settings(Path(__file__).parent / "fixtures/simulation.toml")
+        profile = replace(PROFILE, height_times_focal_m_px=520)
+        tracker = SignalTargetTracker(TARGET, replay_yellow_duration_s=profile.yellow_duration_s)
+        for n, color in enumerate(("green", "yellow", "yellow"), 1):
+            req = request(n)
+            frame = replace(req.frame, meta=replace(req.frame.meta, origin="live", provider_id="board-camera"))
+            req = replace(req, frame=frame, speed=Observation(value=5.0, meta=frame.meta))
+            traffic = tracker.observe(req, (detection(color),))
+        mask = bytearray(10_000)
+        mask[7040:7060] = bytes([1]) * 20
+        processor = SimpleNamespace(frame_size=(100, 100), pixel_scale=1.0,
+                                    mask_bytes=lambda _: bytes(mask))
+        session = Mock()
+        session.run.return_value = [None]
+        session.get_inputs.return_value = [SimpleNamespace(name="images")]
+        clock = ManualClock(frame.meta.received_at)
+        with ExitStack() as stack, patch(
+            "dilemma_zone.adapters.outbound.model_inference.stopline.onnx.load_bundle",
+            return_value=(session, None, "fake-segmentation"),
+        ):
+            context = AdapterContext(clock=clock, session_id=frame.meta.session_id,
+                                     config_dir=Path.cwd(), options={}, resources=stack,
+                                     model_id="stopline", replay_approach=profile)
+            calibrated = StopLineModelAdapter(context).infer_prepared(req, processor, None)
+            unconfigured = StopLineModelAdapter(replace(context, replay_approach=None))
+            self.assertIsNone(unconfigured.infer_prepared(req, processor, None).observations.motion.distance)
+        motion = calibrated.observations.motion
+        self.assertEqual(motion.distance.value, 25)
+        self.assertEqual(motion.arrival_time.value, 5)
+        self.assertEqual(motion.distance.meta.origin, "live")
+        self.assertEqual(motion.distance.meta.provider_id, "flat-road-estimate")
+        self.assertEqual(traffic.timing.meta.provider_id, "configured-yellow-duration")
+        self.assertEqual(traffic.direction.value.stop_line_id, motion.distance.meta.target_id)
+
+        store = DrivingStateStore(frame.meta.session_id)
+        store.publish_frame(frame)
+        store.publish_speed(req.speed)
+        store.publish_perception(replace(traffic, motion=motion), (calibrated,), req.sequence, ())
+        service = DilemmaZoneDecisionService(
+            store=store, clock=clock, algorithm=KinematicConditions(),
+            deceleration_value_reader=FixedDecelerationAdapter(),
+            notification_policy=NotificationPolicy(), validation=settings.validation,
+            parameters=settings.parameters, evidence=DiscardEvidence(),
+        )
+        state = service.decide()
+        self.assertEqual(state.decision.judgement, Judgement.STOP, state.decision.issues)
+        self.assertEqual(state.active_display_decision(clock.now()), state.decision)
+
+    @unittest.skipUnless(find_spec("numpy"), "requires CPU model dependencies")
+    def test_live_stop_line_predicts_briefly_and_uses_reacquired_measurement(self):
+        settings = read_settings(Path(__file__).parent / "fixtures/simulation.toml")
+        profile = replace(PROFILE, height_times_focal_m_px=520)
+        tracker = SignalTargetTracker(TARGET, replay_yellow_duration_s=3)
+        clock = ManualClock(request(1).frame.meta.received_at)
+        session = Mock()
+        session.run.return_value = [None]
+        session.get_inputs.return_value = [SimpleNamespace(name="images")]
+        with ExitStack() as stack, patch(
+            "dilemma_zone.adapters.outbound.model_inference.stopline.onnx.load_bundle",
+            return_value=(session, None, "test"),
+        ):
+            adapter = StopLineModelAdapter(AdapterContext(
+                clock=clock, session_id="session", config_dir=Path.cwd(), options={},
+                resources=stack, model_id="stopline", replay_approach=profile,
+            ))
+
+            def observe(n, color, row):
+                req = request(n)
+                meta = replace(req.frame.meta, origin="live", provider_id="board-camera")
+                req = replace(
+                    req, frame=replace(req.frame, meta=meta), speed=Observation(value=5.0, meta=meta)
+                )
+                mask = bytearray(10_000)
+                if row is not None:
+                    mask[row * 100 + 40:row * 100 + 60] = bytes([1]) * 20
+                processor = SimpleNamespace(
+                    frame_size=(100, 100), pixel_scale=1.0, mask_bytes=lambda _: bytes(mask),
+                )
+                traffic = tracker.observe(req, (detection(color),))
+                return req, traffic, adapter.infer_prepared(req, processor, None)
+
+            _, _, first = observe(1, "green", 70)
+            self.assertEqual(first.observations.motion.distance.value, 25)
+            _, _, first_miss = observe(2, "green", None)
+            self.assertIsNone(first_miss.observations.motion.distance.value)
+            _, _, measured = observe(3, "yellow", 72)
+            req, traffic, missed = observe(4, "yellow", None)
+            _, _, next_miss = observe(5, "yellow", None)
+            _, _, reacquired = observe(6, "yellow", 73)
+            _, _, missed_again = observe(7, "yellow", None)
+            _, _, still_predicting = observe(16, "yellow", None)
+            _, _, expired = observe(37, "yellow", None)
+
+        motion = missed.observations.motion
+        self.assertEqual(motion.distance.meta.provider_id, "stop-line-kalman-prediction")
+        self.assertLess(motion.distance.value, measured.observations.motion.distance.value)
+        self.assertLess(next_miss.observations.motion.distance.value, motion.distance.value)
+        self.assertEqual(missed.mask, bytes(10_000))
+        self.assertAlmostEqual(motion.arrival_time.value, motion.distance.value / 5)
+        self.assertEqual(motion.arrival_time.meta.valid_until, motion.distance.meta.valid_until)
+        self.assertEqual(reacquired.observations.motion.distance.value, 520 / 23 - 1)
+        self.assertEqual(reacquired.observations.motion.distance.meta.provider_id, "flat-road-estimate")
+        self.assertGreater(missed_again.observations.motion.distance.value, next_miss.observations.motion.distance.value)
+        self.assertIsNotNone(still_predicting.observations.motion.distance.value)
+        self.assertIsNone(expired.observations.motion.distance.value)
+        self.assertIsNone(expired.observations.motion.arrival_time)
+
+        store = DrivingStateStore("session")
+        store.publish_frame(req.frame)
+        store.publish_speed(req.speed)
+        store.publish_perception(replace(traffic, motion=motion), (missed,), req.sequence, ())
+        clock.at = req.frame.meta.received_at
+        decider = DilemmaZoneDecisionService(
+            store=store, clock=clock, algorithm=KinematicConditions(),
+            deceleration_value_reader=FixedDecelerationAdapter(),
+            notification_policy=NotificationPolicy(), validation=settings.validation,
+            parameters=settings.parameters, evidence=DiscardEvidence(),
+        )
+        decision = decider.decide().decision
+        self.assertEqual(decision.judgement, Judgement.STOP, decision.issues)
+        self.assertEqual(decision.valid_until, motion.distance.meta.valid_until)
+        last_measurement_ns = measured.input_at.ns
+        self.assertGreater(decision.valid_until.ns, last_measurement_ns + 800_000_000)
+        self.assertLess(decision.valid_until.ns, last_measurement_ns + 3_000_000_000)
+        clock.advance(decision.valid_until.ns - clock.at.ns + 1)
+        decision = decider.decide().decision
+        self.assertEqual(decision.judgement, Judgement.UNDETERMINED)
+        self.assertIn(("expired_input", "distance"), [(i.code, i.detail) for i in decision.issues])
+
+    @unittest.skipUnless(find_spec("numpy"), "requires CPU model dependencies")
+    def test_stop_line_prediction_resets_for_ambiguous_passed_or_replaced_input(self):
+        for case in ("ambiguous", "past_line", "timeout", "camera_change", "rewind"):
+            with self.subTest(case=case):
+                distance_filter = StopLineDistanceFilter()
+
+                def observe(n, rows=(), *, provider="video-file"):
+                    req = request(n)
+                    meta = replace(req.frame.meta, provider_id=provider)
+                    req = replace(req, frame=replace(req.frame, meta=meta))
+                    mask = bytearray(10_000)
+                    for row in rows:
+                        mask[row * 100 + 40:row * 100 + 60] = bytes([1]) * 20
+                    return road_observations(
+                        req, bytes(mask), 100, 100, PROFILE, distance_filter=distance_filter,
+                    ).motion.distance
+
+                if case == "timeout":
+                    observe(1, (80,))
+                    observe(2, (81,))
+                    at_limit = observe(32)
+                    self.assertGreater(at_limit.value, 0)
+                    self.assertEqual(at_limit.meta.valid_until, request(32).frame.meta.aligned_at)
+                    self.assertIsNone(observe(33).value)
+                    self.assertEqual(observe(34, (80,)).value, 3.0)
+                    self.assertIsNone(observe(35).value)
+                    continue
+
+                observe(1, (65,))
+                observe(2, (78,))
+                self.assertIsNotNone(observe(3).value)
+                if case == "ambiguous":
+                    self.assertEqual(observe(4, (65, 85)).issues[0].code, "ambiguous_stop_line")
+                elif case == "past_line":
+                    passed = observe(6)
+                    self.assertIsNone(passed.value)
+                    self.assertEqual(passed.issues[0].code, "predicted_stop_line_passed")
+                elif case == "camera_change":
+                    self.assertIsNone(observe(4, provider="other-camera").value)
+                else:
+                    self.assertIsNone(observe(2).value)
+                self.assertIsNone(observe(7).value)
+
     def test_camera_selection_controls_replay_assumptions_and_all_inputs_get_target_settings(
         self,
     ) -> None:
@@ -388,7 +568,7 @@ class ReplayApproachTests(unittest.TestCase):
         )
         with TemporaryDirectory() as folder, ExitStack() as resources:
             path = Path(folder) / "app.toml"
-            for camera, extra, expected_roi, replay in (
+            for camera, extra, expected_roi, expects_profile in (
                 ("fresh.mp4", "", SignalTargetSettings().signal_roi, True),
                 (
                     "/tmp/another.MOV",
@@ -401,6 +581,12 @@ class ReplayApproachTests(unittest.TestCase):
                     "\n[signal_target]\nsignal_roi=[0.1, 0.2, 0.6, 0.7]",
                     (0.1, 0.2, 0.6, 0.7),
                     False,
+                ),
+                (
+                    "simulation_fixtures:build_camera",
+                    "\n[live_approach]\nyellow_duration_s=4.0",
+                    SignalTargetSettings().signal_roi,
+                    True,
                 ),
             ):
                 with self.subTest(camera=camera):
@@ -427,7 +613,7 @@ class ReplayApproachTests(unittest.TestCase):
                             )
                         self.assertEqual(
                             call.kwargs["replay_approach"] is not None,
-                            replay and role in ("traffic", "stopline"),
+                            expects_profile and role in ("traffic", "stopline"),
                         )
                     self.assertEqual(model_roles, {"traffic", "stopline"})
             path.write_text(base + "\n[signal_target]\nsignal_roi=[0.7, 0.2, 0.1, 0.5]")
