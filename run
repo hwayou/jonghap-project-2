@@ -13,9 +13,7 @@ if ! "$python_bin" -c 'import sys; sys.exit(sys.version_info < (3, 12))'; then
   exit 2
 fi
 export PYTHONPATH="$repo_dir/src${PYTHONPATH:+:$PYTHONPATH}"
-if [[ -r /proc/device-tree/compatible ]] && tr '\0' '\n' </proc/device-tree/compatible | grep -Fxq 'ti,j721e-sk'; then
-  export DILEMMA_BOARD_RUN=1 OPENCV_FOR_THREADS_NUM=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
-fi
+export OPENCV_FOR_THREADS_NUM=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 case "${1:-}" in
   ""|start|stop|status|mark|passenger|report)
     cd -- "$repo_dir"

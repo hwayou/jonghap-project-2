@@ -1,4 +1,5 @@
 import io
+import os
 import unittest
 from contextlib import ExitStack, redirect_stdout
 from pathlib import Path
@@ -15,13 +16,27 @@ SIMULATION = Path(__file__).parent / "fixtures/simulation.toml"
 
 
 class RunConfigTests(unittest.TestCase):
-    def test_on_off_and_camera_defaults(self):
+    def test_shared_config_selects_board_environment(self):
+        config_path = SIMULATION.parents[2] / "config.toml"
+        with patch.dict(os.environ, {"DILEMMA_BOARD_RUN": "0"}):
+            config = read_settings(config_path)
+        self.assertEqual(config.view.mode, "display")
+        self.assertEqual(config.view.backend, "kms")
+        self.assertTrue(config.run.background)
+        self.assertEqual(config.run.fps, 15)
+        self.assertTrue(config.adapters.camera.endswith("/camera/realsense.py"))
+        self.assertTrue(config.adapters.speed.endswith("/speed/imu_only.py"))
+        self.assertTrue(config.adapters.traffic.endswith("/traffic/tidl.py"))
+        self.assertTrue(config.adapters.stopline.endswith("/stopline/tidl.py"))
+        self.assertNotIn("speed", config.model_paths)
+        with patch.dict(os.environ, {"DILEMMA_BOARD_RUN": "1"}):
+            self.assertEqual(read_settings(config_path), config)
+
+    def test_logging_defaults_and_explicit_disable(self):
         cfg = read_settings(SIMULATION.parents[2] / "config.toml")
-        self.assertTrue(cfg.run.background)
         self.assertTrue(cfg.logging.enabled)
         self.assertTrue(cfg.logging.road_test)
         self.assertEqual(cfg.logging.path, "output/drives")
-        self.assertTrue(cfg.adapters.camera.endswith("/realsense.py"))
         with TemporaryDirectory() as folder, ExitStack() as resources:
             path = Path(folder) / "config.toml"
             logs = Path(folder) / "logs"
@@ -47,3 +62,13 @@ class RunConfigTests(unittest.TestCase):
                     self.assertEqual(run.call_args.kwargs["fps"], fps)
                     self.assertIs(run.call_args.kwargs["sync"], sync)
                     self.assertEqual('"run_stats"' in out.getvalue(), stats)
+
+    def test_board_marker_does_not_change_execution_defaults(self):
+        with (
+            patch.dict(os.environ, {"DILEMMA_BOARD_RUN": "1"}),
+            patch.object(DrivingRuntime, "run") as run,
+            redirect_stdout(io.StringIO()) as out,
+        ):
+            self.assertEqual(main(["--config", str(SIMULATION)]), 0)
+        self.assertEqual(run.call_args.kwargs["fps"], 30.0)
+        self.assertNotIn('"run_stats"', out.getvalue())

@@ -91,18 +91,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--frames must be a positive integer")
     try:
         settings = read_settings(args.config)
-        board = os.environ.get("DILEMMA_BOARD_RUN") == "1"
         if args.fps is None:
-            args.fps = settings.run.fps or (15.0 if board else 30.0)
+            args.fps = settings.run.fps or 30.0
         if not isfinite(args.fps) or args.fps <= 0:
             parser.error("--fps must be a positive finite number")
         if args.sync is None:
             args.sync = settings.run.sync
         if args.stats is None:
-            args.stats = settings.run.stats if settings.run.stats is not None else board
+            args.stats = bool(settings.run.stats)
         quota = settings.cpu_quota_percent
-        if quota is None and os.environ.get("DILEMMA_BOARD_RUN") == "1":
-            quota = 75  # 기존 보드용 설정 파일의 기본값
         if quota is not None and os.environ.pop("_DILEMMA_CPU_SCOPE", None) != "1":
             command = [
                 "systemd-run", "--quiet", "--scope",
