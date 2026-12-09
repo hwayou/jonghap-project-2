@@ -17,6 +17,9 @@ hud = ["numpy", "opencv-python-headless", "pygame-ce>=2.5"]
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+dilemma_zone = ["_neon.c", "_neon.pyi"]
+
 [tool.ruff]
 target-version = "py312"
 

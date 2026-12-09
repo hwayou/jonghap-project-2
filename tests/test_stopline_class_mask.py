@@ -33,6 +33,13 @@ class StoplineClassMaskTests(unittest.TestCase):
         np.testing.assert_array_equal(classes, expected)
         np.testing.assert_array_equal(self.helper.postprocess(logits), self.helper.to_original(expected))
 
+    def test_contiguous_scores_match_reference_including_ties(self):
+        np = self.np
+        scores = np.random.default_rng(93).integers(-3, 4, (1, 3, 416, 960)).astype(np.float32)
+        np.testing.assert_array_equal(
+            self.helper.class_mask(scores), scores[0, :, :408].argmax(axis=0)
+        )
+
     def test_invalid_shape_and_nonfinite_padding_are_rejected(self):
         np = self.np
         logits = np.zeros((1, 3, 416, 960), dtype=np.float32)

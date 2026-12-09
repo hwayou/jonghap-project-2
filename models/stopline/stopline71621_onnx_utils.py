@@ -11,6 +11,11 @@
 import numpy as np
 from PIL import Image
 
+try:
+    from dilemma_zone import _neon
+except ImportError:
+    _neon = None
+
 ORIGINAL_WH = (1920, 1080)
 CROP_XYXY = (320, 536, 1600, 1080)
 SCALE = 0.75
@@ -51,7 +56,14 @@ def preprocess(image):
 
 def class_mask(logits):
     """logits -> 패딩을 뺀 입력 좌표 클래스 마스크 [408,960] uint8."""
-    if logits.shape != (1, NUM_CLASSES, INPUT_WH[1], INPUT_WH[0]) or not np.isfinite(logits).all():
+    if logits.shape != (1, NUM_CLASSES, INPUT_WH[1], INPUT_WH[0]):
+        raise ValueError(f'Expected finite [1,{NUM_CLASSES},{INPUT_WH[1]},{INPUT_WH[0]}] logits')
+    if (_neon is not None and logits.dtype == np.float32
+            and logits.flags.c_contiguous and logits.flags.aligned):
+        classes = np.empty(CONTENT_WH[::-1], dtype=np.uint8)
+        _neon.class_mask(logits, classes)
+        return classes
+    if not np.isfinite(logits).all():
         raise ValueError(f'Expected finite [1,{NUM_CLASSES},{INPUT_WH[1]},{INPUT_WH[0]}] logits')
     background, stop_line, crosswalk = logits[0, :, :CONTENT_WH[1], :CONTENT_WH[0]]
     # 동점이면 argmax와 같이 먼저 나온 클래스 번호를 유지한다.
