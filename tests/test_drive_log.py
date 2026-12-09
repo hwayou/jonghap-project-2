@@ -35,7 +35,7 @@ class DriveLogTests(unittest.TestCase):
     def test_marker_ack_is_durable_and_stationary_check_does_not_consume_first_trip(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            settings = read_settings(CFG, board=True)
+            settings = read_settings(CFG)
             with ExitStack() as stack:
                 log = DriveLog(root)
                 log.start(settings, CFG, "live_check", True, stack)
@@ -66,7 +66,7 @@ class DriveLogTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             log = DriveLog(Path(tmp))
             with ExitStack() as stack:
-                log.start(read_settings(CFG, board=True), CFG, "road_test", False, stack)
+                log.start(read_settings(CFG), CFG, "road_test", False, stack)
                 log._send("speed", (4.0, (), ()))
                 for kind in ("departure", "stop"):
                     send_mark(log.manifest["run_id"], kind, "passenger")
@@ -83,7 +83,7 @@ class DriveLogTests(unittest.TestCase):
     def test_raw_imu_preserves_pre_zero_and_missing_speed(self):
         with TemporaryDirectory() as tmp, ExitStack() as stack:
             log = DriveLog(Path(tmp))
-            log.start(read_settings(CFG, board=True), CFG, "live_check", True, stack)
+            log.start(read_settings(CFG), CFG, "live_check", True, stack)
             now = monotonic_ns()
             rows = [(now+i, f"accel-{i}", now+i, now+i, now+i, 0, -9.81, .1, 1, bias,
                      0, pre, speed, state) for i, (pre, speed, state, bias) in

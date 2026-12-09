@@ -16,7 +16,7 @@ SIMULATION = Path(__file__).parent / "fixtures/simulation.toml"
 
 
 class RunConfigTests(unittest.TestCase):
-    def test_single_config_selects_desktop_and_board_modes(self):
+    def test_single_config_has_same_settings_on_desktop_and_board(self):
         config_path = SIMULATION.parents[2] / "config.toml"
         with patch.dict(os.environ, {"DILEMMA_BOARD_RUN": "0"}):
             desktop = read_settings(config_path)
@@ -26,20 +26,14 @@ class RunConfigTests(unittest.TestCase):
         self.assertIn("speed", desktop.model_paths)
         with patch.dict(os.environ, {"DILEMMA_BOARD_RUN": "1"}):
             board = read_settings(config_path)
-        self.assertEqual(board.view.backend, "kms")
-        self.assertEqual(board.view.display_index, desktop.view.display_index)
-        self.assertTrue(board.adapters.speed.endswith("/imu_only.py"))
-        self.assertNotIn("speed", board.model_paths)
-        self.assertEqual(board.model_paths["traffic"], desktop.model_paths["traffic"])
-        self.assertEqual(board.adapter_options["traffic"]["input_crop_origin"], [240, 104])
+        self.assertEqual(board, desktop)
 
-    def test_on_off_and_camera_defaults(self):
-        cfg = read_settings(SIMULATION.parents[2] / "config.toml", board=True)
-        self.assertTrue(cfg.run.background)
-        self.assertTrue(cfg.logging.enabled)
-        self.assertTrue(cfg.logging.road_test)
+    def test_logging_defaults_and_explicit_disable(self):
+        cfg = read_settings(SIMULATION.parents[2] / "config.toml")
+        self.assertFalse(cfg.run.background)
+        self.assertFalse(cfg.logging.enabled)
+        self.assertFalse(cfg.logging.road_test)
         self.assertEqual(cfg.logging.path, "output/drives")
-        self.assertTrue(cfg.adapters.camera.endswith("/realsense.py"))
         with TemporaryDirectory() as folder, ExitStack() as resources:
             path = Path(folder) / "config.toml"
             logs = Path(folder) / "logs"
@@ -65,3 +59,13 @@ class RunConfigTests(unittest.TestCase):
                     self.assertEqual(run.call_args.kwargs["fps"], fps)
                     self.assertIs(run.call_args.kwargs["sync"], sync)
                     self.assertEqual('"run_stats"' in out.getvalue(), stats)
+
+    def test_board_marker_does_not_change_execution_defaults(self):
+        with (
+            patch.dict(os.environ, {"DILEMMA_BOARD_RUN": "1"}),
+            patch.object(DrivingRuntime, "run") as run,
+            redirect_stdout(io.StringIO()) as out,
+        ):
+            self.assertEqual(main(["--config", str(SIMULATION)]), 0)
+        self.assertEqual(run.call_args.kwargs["fps"], 30.0)
+        self.assertNotIn('"run_stats"', out.getvalue())

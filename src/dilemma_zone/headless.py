@@ -91,18 +91,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--frames must be a positive integer")
     try:
         settings = read_settings(args.config)
-        board = os.environ.get("DILEMMA_BOARD_RUN") == "1"
         if args.fps is None:
-            args.fps = settings.run.fps or (15.0 if board else 30.0)
+            args.fps = settings.run.fps or 30.0
         if not isfinite(args.fps) or args.fps <= 0:
             parser.error("--fps must be a positive finite number")
         if args.sync is None:
             args.sync = settings.run.sync
         if args.stats is None:
-            args.stats = settings.run.stats if settings.run.stats is not None else board
+            args.stats = settings.run.stats or False
         quota = settings.cpu_quota_percent
-        if quota is None and os.environ.get("DILEMMA_BOARD_RUN") == "1":
-            quota = 75  # 기존 보드용 설정 파일의 기본값
         if quota is not None and os.environ.pop("_DILEMMA_CPU_SCOPE", None) != "1":
             command = [
                 "systemd-run", "--quiet", "--scope",
@@ -167,9 +164,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                 from .adapters.outbound.view.hud_display import open_display
                 from .adapters.outbound.view.kms_display import open_kms_display
 
+                kms = settings.view.backend == "kms" or (
+                    settings.view.backend == "auto"
+                    and os.environ.get("DILEMMA_BOARD_RUN") == "1"
+                    and not any(
+                        os.environ.get(name)
+                        for name in ("DISPLAY", "WAYLAND_DISPLAY", "SDL_VIDEODRIVER")
+                    )
+                )
                 with (
                     open_kms_display(settings, adapters.clock, adapters.models)
-                    if settings.view.backend == "kms"
+                    if kms
                     else open_display(settings, adapters.clock, adapters.models)
                 ) as display:
                     run_visual(

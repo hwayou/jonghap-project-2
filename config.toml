@@ -1,4 +1,4 @@
-# ./run 기본 설정. TDA4VM SK에서는 아래 board 설정을 덮어쓴다.
+# ./run 공통 설정
 [adapters]
 camera = "fixtures/video/sample01.mp4"
 clock = "src/dilemma_zone/adapters/outbound/clock/monotonic.py"
@@ -29,6 +29,8 @@ signal_hold_s = 0.4
 
 [view]
 mode = "window"
+# 데스크톱 세션은 SDL을, TDA4VM 콘솔은 KMS 화면 출력을 사용한다.
+backend = "auto"
 display_index = 0
 
 [clock]
@@ -56,60 +58,8 @@ distance_margin_m = 1.0
 
 [delivery]
 
-# TDA4VM SK · RealSense D435i · HDMI HUD
-[board.adapters]
-camera = "src/dilemma_zone/adapters/outbound/camera/realsense.py"
-speed = "src/dilemma_zone/adapters/outbound/speed/imu_only.py"
-traffic = "src/dilemma_zone/adapters/outbound/model_inference/traffic/tidl.py"
-stopline = "src/dilemma_zone/adapters/outbound/model_inference/stopline/tidl.py"
-
-[board.models]
-speed = ""
-
-[board.run]
-background = true
-fps = 15
-stats = true
-
-[board.logging]
-enabled = true
-road_test = true
-
-[board.view]
-mode = "display"
-backend = "kms"
-
-[board.application]
-cpu_quota_percent = 75
-inference_worker_nice = 0
-
-[board.adapter_options.camera]
-rotate_180 = true
-depth_enabled = false
-color_width = 1920
-color_height = 1080
-depth_width = 640
-depth_height = 360
-width = 1440
-height = 810
-fps = 15
-
-[board.adapter_options.speed]
-forward_axis = "z"
-accel_filter_tau_s = 0.15
-quiet_accel_mps2 = 0.15
-initial_calibration_s = 1.0
-stationary_hold_s = 5.0
-max_imu_gap_s = 0.25
-
-[board.adapter_options.traffic]
-intra_op_num_threads = 1
-input_crop_origin = [240, 104]
-
-[board.adapter_options.stopline]
-intra_op_num_threads = 1
-
-[board.live_approach]
+# RealSense 카메라를 명시적으로 선택했을 때 사용할 거리 보정값.
+[live_approach]
 lane_x = [0.42, 0.60]
 horizon_y = 0.546
 height_times_focal_m_px = 1750.0

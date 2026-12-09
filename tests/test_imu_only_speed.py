@@ -125,12 +125,8 @@ class InertialSpeedTests(unittest.TestCase):
                     obs = self.tick(0, provider=provider)
                 self.assertIsNone(obs.value)
 
-    def test_board_settings_select_sensor_path_without_a_speed_worker(self):
+    def test_imu_only_selection_uses_sensor_path_without_a_speed_worker(self):
         root = Path(__file__).resolve().parents[1]
-        live = read_settings(root / "config.toml", board=True)
-        self.assertTrue(live.adapters.camera.endswith("/realsense.py"))
-        self.assertTrue(live.adapters.speed.endswith("/imu_only.py"))
-        self.assertNotIn("speed", live.model_paths)
         sim = read_settings(root / "tests/fixtures/simulation.toml")
         settings = replace(sim, adapters=replace(sim.adapters, speed="imu_only"))
         with patch.object(SyntheticCamera, "open_accelerometer", return_value=self.reader, create=True):
