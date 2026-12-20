@@ -15,10 +15,14 @@ fi
 export PYTHONPATH="$repo_dir/src${PYTHONPATH:+:$PYTHONPATH}"
 export OPENCV_FOR_THREADS_NUM=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 case "${1:-}" in
+  demo)
+    shift
+    exec "$python_bin" -B -u -m dilemma_zone.headless --config "$repo_dir/configs/desktop.toml" "$@"
+    ;;
   ""|start|stop|status|mark|passenger|report)
     cd -- "$repo_dir"
     if [[ $# == 0 ]]; then set -- launch; fi
     exec "$python_bin" -B -u -m dilemma_zone.drive_cli "$@"
     ;;
 esac
-exec "$python_bin" -B -u -m dilemma_zone.headless --config "$repo_dir/config.toml" "$@"
+exec "$python_bin" -B -u -m dilemma_zone.headless --config "$repo_dir/configs/board.toml" "$@"

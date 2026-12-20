@@ -16,8 +16,8 @@ SIMULATION = Path(__file__).parent / "fixtures/simulation.toml"
 
 
 class RunConfigTests(unittest.TestCase):
-    def test_shared_config_selects_board_environment(self):
-        config_path = SIMULATION.parents[2] / "config.toml"
+    def test_board_config_selects_board_environment(self):
+        config_path = SIMULATION.parents[2] / "configs/board.toml"
         with patch.dict(os.environ, {"DILEMMA_BOARD_RUN": "0"}):
             config = read_settings(config_path)
         self.assertEqual(config.view.mode, "display")
@@ -33,10 +33,10 @@ class RunConfigTests(unittest.TestCase):
             self.assertEqual(read_settings(config_path), config)
 
     def test_logging_defaults_and_explicit_disable(self):
-        cfg = read_settings(SIMULATION.parents[2] / "config.toml")
+        cfg = read_settings(SIMULATION.parents[2] / "configs/board.toml")
         self.assertTrue(cfg.logging.enabled)
         self.assertTrue(cfg.logging.road_test)
-        self.assertEqual(cfg.logging.path, "output/drives")
+        self.assertEqual((cfg.config_dir / cfg.logging.path).resolve(), SIMULATION.parents[2] / "output/drives")
         with TemporaryDirectory() as folder, ExitStack() as resources:
             path = Path(folder) / "config.toml"
             logs = Path(folder) / "logs"

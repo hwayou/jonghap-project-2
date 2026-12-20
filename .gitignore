@@ -4,6 +4,7 @@
 !.env.example
 !.env.*.example
 /*.local.toml
+/configs/*.local.toml
 /.local-models/
 /.venv/
 __pycache__/

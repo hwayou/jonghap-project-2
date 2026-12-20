@@ -1,7 +1,7 @@
 # ./run 기본 설정 · TDA4VM SK / RealSense D435i / HDMI
 [logging]
 enabled = true                  # false: 실행 폴더와 주행 로그를 생성하지 않음
-path = "output/drives"
+path = "../output/drives"
 road_test = true                # 실카메라: true 실차 시험, false 정차 점검. MP4는 항상 replay
 full_imu = false                # false: 첫 실차 주행 전체·이후 사건 구간, true: 매번 전체
 
@@ -12,18 +12,18 @@ sync = false
 stats = true
 
 [adapters]
-camera = "src/dilemma_zone/adapters/outbound/camera/realsense.py"
-clock = "src/dilemma_zone/adapters/outbound/clock/monotonic.py"
-speed = "src/dilemma_zone/adapters/outbound/speed/imu_only.py"
-deceleration = "src/dilemma_zone/adapters/outbound/deceleration/fixed.py"
+camera = "../src/dilemma_zone/adapters/outbound/camera/realsense.py"
+clock = "../src/dilemma_zone/adapters/outbound/clock/monotonic.py"
+speed = "../src/dilemma_zone/adapters/outbound/speed/imu_only.py"
+deceleration = "../src/dilemma_zone/adapters/outbound/deceleration/fixed.py"
 
-traffic = "src/dilemma_zone/adapters/outbound/model_inference/traffic/tidl.py"
-stopline = "src/dilemma_zone/adapters/outbound/model_inference/stopline/tidl.py"
-algorithm = "src/dilemma_zone/adapters/outbound/dilemma_zone_conditions/kinematic.py"
+traffic = "../src/dilemma_zone/adapters/outbound/model_inference/traffic/tidl.py"
+stopline = "../src/dilemma_zone/adapters/outbound/model_inference/stopline/tidl.py"
+algorithm = "../src/dilemma_zone/adapters/outbound/dilemma_zone_conditions/kinematic.py"
 
-notification = "src/dilemma_zone/adapters/outbound/notification/discard.py"
-output = "src/dilemma_zone/adapters/outbound/output/console.py"
-evidence = "src/dilemma_zone/adapters/outbound/evidence/drive_log.py"
+notification = "../src/dilemma_zone/adapters/outbound/notification/discard.py"
+output = "../src/dilemma_zone/adapters/outbound/output/console.py"
+evidence = "../src/dilemma_zone/adapters/outbound/evidence/drive_log.py"
 
 [adapter_options.camera]
 rotate_180 = true
@@ -54,8 +54,8 @@ intra_op_num_threads = 1
 [models]
 # 영상 속도 어댑터용 가중치 경로. 속도 공급원은 [adapters].speed에서 선택한다.
 speed = ""
-traffic = "models/traffic/model/traffic_v2_yolox_nano_lite_960x416.onnx"
-stopline = "models/stopline/model/stopline71621_mnv2_deeplabv3lite_960x416.onnx"
+traffic = "../models/traffic/model/traffic_v2_yolox_nano_lite_960x416.onnx"
+stopline = "../models/stopline/model/stopline71621_mnv2_deeplabv3lite_960x416.onnx"
 
 [application]
 cpu_quota_percent = 75

@@ -7,6 +7,7 @@ import socket
 import sys
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 from math import isfinite
 from pathlib import Path
 from time import perf_counter, process_time
@@ -18,7 +19,7 @@ from .adapters.outbound.view.frame_probe import FrameProbe
 from .application.driving_state import DrivingState
 from .application.run_stats import RunStats
 from .bootstrap import Application, build_application
-from .settings import ViewMode, read_settings
+from .settings import DEFAULT_CONFIG_PATH, ViewMode, ViewSettings, read_settings
 
 
 @contextmanager
@@ -63,11 +64,11 @@ def _report_stats(
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="보드에서 영상과 추론 실행을 확인합니다",
-        epilog="./run은 config.toml로 실행합니다. ./run status, stop, passenger, mark, report를 지원합니다.",
+        description="영상 재생 또는 보드 추론을 실행합니다",
+        epilog="./run demo는 데스크톱 영상 재생, ./run은 보드 실행입니다. ./run status, stop, passenger, mark, report를 지원합니다.",
     )
     parser.add_argument(
-        "--config", type=Path, help="앱 실행 설정 (기본값: config.toml)"
+        "--config", type=Path, default=DEFAULT_CONFIG_PATH, help="앱 실행 설정"
     )
     parser.add_argument(
         "--frames",
@@ -76,6 +77,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--fps", type=float, help="카메라 포트 조회 주기")
     parser.add_argument("--sync", action=argparse.BooleanOptionalAction, help="추론 후 각 프레임을 출력")
+    parser.add_argument("--no-window", action="store_true", help="HUD 없이 실행")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--road-test", action="store_true", default=None, help="실차 시험으로 기록")
     mode.add_argument("--live-check", action="store_false", dest="road_test", default=None, help="정차 점검으로 기록")
@@ -91,6 +93,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--frames must be a positive integer")
     try:
         settings = read_settings(args.config)
+        if args.no_window:
+            settings = replace(settings, view=ViewSettings())
         if args.fps is None:
             args.fps = settings.run.fps or 30.0
         if not isfinite(args.fps) or args.fps <= 0:

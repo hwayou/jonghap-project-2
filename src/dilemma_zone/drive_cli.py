@@ -14,7 +14,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .adapters.outbound.evidence.drive_log import socket_name
-from .settings import read_settings
+from .settings import DEFAULT_CONFIG_PATH, read_settings
 
 UNIT = "dilemma-road.service"
 
@@ -91,13 +91,14 @@ def main() -> None:
             parser.exit(1, f"road-test: {exc}\n")
         return
     project = Path.cwd()
-    cfg = project / "config.toml"
+    cfg = project / DEFAULT_CONFIG_PATH
     try:
         settings = read_settings(cfg)
         check = getattr(args, "check", False)
         mode = "road_test" if settings.logging.road_test and not check else "live_check"
-        root = project / (settings.logging.path or
-                          str(settings.adapter_options.get("evidence", {}).get("path", "output/drives")))
+        root = settings.config_dir / (
+            settings.logging.path or str(settings.adapter_options.get("evidence", {}).get("path", "output/drives"))
+        )
         if args.command == "launch" and not settings.run.background:
             os.execv(sys.executable, [sys.executable, "-B", "-u", "-m", "dilemma_zone.headless",
                                       "--config", str(cfg)])
@@ -150,7 +151,7 @@ def main() -> None:
             raise ValueError("service readiness unconfirmed; check journalctl -u "+UNIT)
         elif not settings.logging.enabled:
             if args.command == "status":
-                print("STOPPED (drive log off in config.toml)")
+                print("STOPPED (drive log off in configs/board.toml)")
                 return
             raise ValueError("no active recording service")
         else:

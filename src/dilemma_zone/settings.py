@@ -13,7 +13,7 @@ from dilemma_zone.application.ports.common.dto import TimePoint
 
 from .application.policies import DeliveryPolicy, DilemmaParameters, ValidationPolicy
 
-DEFAULT_CONFIG_PATH = Path("config.toml")
+DEFAULT_CONFIG_PATH = Path("configs/board.toml")
 DEFAULT_VIDEO_OUTPUT_ADAPTER = "dilemma_zone.adapters.outbound.frame_probe:FrameProbe"
 MODEL_ROLES = ("traffic", "stopline")
 LEGACY_ADAPTER_ROLES = {
@@ -150,6 +150,7 @@ class Settings:
     cpu_quota_percent: int | None = None
     speed_inference_min_interval_ms: int = 0
     config_dir: Path = field(default_factory=Path.cwd)
+    config_name: str = DEFAULT_CONFIG_PATH.name
     adapter_options: Mapping[str, Mapping[str, object]] = field(default_factory=dict)
     model_paths: Mapping[str, Path] = field(default_factory=dict)
     video_output: str = DEFAULT_VIDEO_OUTPUT_ADAPTER
@@ -236,7 +237,7 @@ def _approach_settings(
 
 
 def read_settings(path: Path | None = None) -> Settings:
-    """지정한 TOML 파일을 읽는다. 경로를 생략하면 현재 디렉터리의 config.toml을 읽는다."""
+    """지정한 TOML 파일을 읽는다. 경로를 생략하면 현재 디렉터리의 configs/board.toml을 읽는다."""
     config_path = DEFAULT_CONFIG_PATH if path is None else path
     data: Mapping[str, object] = tomllib.loads(config_path.read_text(encoding="utf-8"))
     app = _section(data, "application")
@@ -370,6 +371,7 @@ def read_settings(path: Path | None = None) -> Settings:
         ),
         delivery=DeliveryPolicy(repeat_interval_ns=interval),
         config_dir=config_path.resolve().parent,
+        config_name=config_path.resolve().name,
         adapter_options={
             role: _section(adapter_options, role) for role in adapter_options
         },
@@ -384,7 +386,7 @@ def load_settings(argv: Sequence[str] | None = None) -> Settings:
     parser.add_argument(
         "--config",
         type=Path,
-        help="TOML settings (default: config.toml)",
+        help="TOML settings (default: configs/board.toml)",
     )
     arguments = parser.parse_args(argv)
     try:

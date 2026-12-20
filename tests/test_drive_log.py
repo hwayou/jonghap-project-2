@@ -13,7 +13,7 @@ from dilemma_zone.drive_cli import send_mark
 from dilemma_zone.drive_report import assess
 from dilemma_zone.settings import read_settings
 
-CFG = Path(__file__).resolve().parents[1] / "config.toml"
+CFG = Path(__file__).resolve().parents[1] / "configs/board.toml"
 
 
 class DriveLogTests(unittest.TestCase):

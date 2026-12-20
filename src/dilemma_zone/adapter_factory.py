@@ -195,7 +195,11 @@ def build_adapters(
         active_models = {k: v for k, v in settings.model_paths.items() if k != "speed"}
         if isinstance(speed, WindowSpeedReader) and speed.model_path is not None:
             active_models["speed"] = speed.model_path
-        recorder.start(replace(settings, model_paths=active_models), config_path or settings.config_dir / "config.toml", mode, full_imu, resources)
+        recorder.start(
+            replace(settings, model_paths=active_models),
+            config_path or settings.config_dir / settings.config_name,
+            mode, full_imu, resources,
+        )
         if isinstance(bindings.speed, InertialSpeed):
             recorder.gap_ms = bindings.speed.max_gap_ns / 1e6
             bindings.speed.log_samples = recorder.imu_batch
