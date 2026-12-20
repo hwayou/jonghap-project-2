@@ -12,7 +12,8 @@ __pycache__/
 /build/
 /src/dilemma_zone/_neon*.so
 /output/
-/fixtures/video/sample01_1440x810_15fps.mp4
+/configs/output/
+/fixtures/video/*_1440x810_15fps.mp4
 
 # Local editor and agent state
 .idea/

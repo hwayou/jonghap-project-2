@@ -13,12 +13,16 @@ def build(context: AdapterContext) -> WindowSpeedReader:
     if backend not in ("cpu", "tidl"):
         raise ValueError("FlexiNet backend must be cpu or tidl")
     options = dict(context.options)
+    # Both root-level configs and configs/*.toml can select this adapter without a model path.
+    models = context.config_dir / "models"
+    if context.config_dir.name == "configs" and not models.is_dir():
+        models = context.config_dir.parent / "models"
     if backend == "tidl":
-        options.setdefault("model_path", "models/speed/temporal/model/flexinet-stages.onnx")
+        options.setdefault("model_path", str(models / "speed/temporal/model/flexinet-stages.onnx"))
         context = replace(context, model_id="speed", options=options)
         model = TemporalFlexiNet(context, backend="tidl")
     else:
-        options.setdefault("model_path", "models/speed/model/nuimages-l1.onnx")
+        options.setdefault("model_path", str(models / "speed/model/nuimages-l1.onnx"))
         context = replace(context, model_id="speed", options=options)
         model = FlexiNetSpeed(context)
     return WindowSpeedReader(model, context)

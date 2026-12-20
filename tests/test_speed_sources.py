@@ -61,7 +61,7 @@ class SpeedSourceTests(unittest.TestCase):
     @unittest.skipUnless(find_spec("onnxruntime") and find_spec("PIL"), "requires CPU inference")
     def test_flexinet_is_a_speed_reader_without_model_path_mode_switch(self):
         base = read_settings(SIM)
-        settings = replace(base, config_dir=ROOT, adapters=replace(base.adapters, speed="flexinet"))
+        settings = replace(base, config_dir=ROOT / "configs", adapters=replace(base.adapters, speed="flexinet"))
         with ExitStack() as stack, redirect_stdout(StringIO()):
             bindings = build_adapters(settings, resources=stack)
             self.assertIsInstance(bindings.speed, ReadSpeedObservationPort)
