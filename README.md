@@ -1,123 +1,92 @@
-# 딜레마존 판정 앱
+# 딜레마존 판정 시스템
 
-전방 영상에서 신호등과 정지선을 검출하고 차량 속도를 추정해, 황색 신호에서 정지·통과 가능 여부를 HUD에 표시합니다.
+**[실차주행영상](https://youtube.com/shorts/rqoX3aaHqWs)** · [PC에서 실행](#pc에서-실행) · [시스템 설계](docs/architecture/overview.md) · [보드 성능](docs/evaluation/inference-optimization/README.md) · [실차 기록](docs/evaluation/road-tests/README.md)
 
-## A. 데스크톱에서 실행하기
+교차로에 접근할 때 신호가 황색으로 바뀌면 **정지선 앞에 멈출 수 있을까? 현재 속도로 황색이 끝나기 전에 정지선에 도달할 수 있을까?** 두 조건을 모두 만족하기 어려운 구간을 딜레마존이라고 한다.
 
-Linux와 Python 3.12 이상을 사용합니다.
+이 프로젝트는 전방 영상에서 직진 신호와 정지선을 찾고, 차량 속도와 남은 황색 시간을 추정해 두 조건을 각각 계산한다. TI TDA4VM SK 보드에서 실행하며, PC에서도 녹화 영상으로 판정 과정을 확인할 수 있다.
 
-1. **저장소를 클론합니다.**
+![샘플 영상에서 황색 신호를 검출하고 STOP을 표시한 실제 데스크톱 HUD](docs/images/hud-preview.png)
 
-   ```bash
-   git clone --branch develop https://github.com/hwayou/jonghap-project-2.git
-   cd jonghap-project-2
-   ```
+*PC에서 샘플 영상을 재생한 화면. 오른쪽 위의 STOP은 정지 조건만 충족했다는 뜻이다. 아래에는 추정 속도와 정지선까지의 거리, 도달 시간이 표시된다.*
 
-2. **가상환경을 만들고 활성화합니다.**
+> 연구용 시제품이다. 실차 기록에는 독립적으로 측정한 기준 속도와 판정 정답이 없어 실제 운전 판단에 사용할 수 없다.
 
-   ```bash
-   python3 -m venv .venv
-   source .venv/bin/activate
-   ```
+## 판정 과정
 
-3. **영상 재생, CPU 추론, HUD 의존성을 설치합니다.**
+![영상과 센서 입력부터 신호등·정지선 인식, 속도 추정, 판정과 출력까지](docs/images/architecture.svg)
 
-   ```bash
-   python -m pip install -e '.[replay,cpu-inference,hud]'
-   ```
+신호등 검출 모델이 직진 신호를 추적하고, 노면 분할 모델이 찾은 정지선 위치로 거리를 추정한다. 앱은 속도와 거리를 관측한 시각을 확인한 뒤 반응 거리와 제동 거리, 정지선 도달 시간을 계산한다.
 
-4. **비동기로 실행합니다.** 기본 설정인 `[view].mode = "window"`에서 HUD 창이 열립니다. 영상 수집과 추론이 독립적으로 진행됩니다.
+| 판정 | 정지 가능 | 황색 종료 전 정지선 도달 가능 |
+| --- | :---: | :---: |
+| **GO** | 가능 또는 불가능 | 가능 |
+| **STOP** | 가능 | 불가능 |
+| **NEITHER** | 불가능 | 불가능 |
 
-   ```bash
-   ./run
-   ```
+판정에 필요한 관측이 없거나 유효 시간이 지나면 판단을 보류한다. 통과 조건은 정지선에 도달하는 시각을 기준으로 계산한다. [계산식과 예시](docs/architecture/overview.md#정지와-통과의-계산)에서 확인할 수 있다.
 
-5. **가속기가 없는 환경에서 판정흐름을 관찰하고 싶을 땐 동기 모드를 사용합니다.** 추론이 끝날 때 까지 다음 프레임 출력을 멈추기 때문에 영상이 느릴 수 있습니다.
+## 실험 결과
 
-   ```bash
-   ./run --sync
-   ```
+### TDA4VM 추론 최적화
 
-## B. 샘플 비디오 바꾸기
+TI SK-TDA4VM에서 같은 519프레임 영상을 재생하고 신호등과 정지선 모델을 TIDL로 병렬 실행했다. 두 모델이 사용할 영상의 전처리와 마스크 복원을 최적화하고 동시 처리 배치 수와 스레드 수를 조정했다.
 
-재생할 MP4를 `fixtures/video/`에 넣고 `config.toml`에서 기존 `camera` 값을 바꾼 뒤 다시 실행합니다.
+| 지표 | 최적화 전 · 4회 | 최적화 후 · 1회 |
+| --- | ---: | ---: |
+| 평균 배치 처리 시간 | 592.50 ms | **81.02 ms** |
+| 프레임 수신부터 결과 반영까지의 지연 P95 | 697.6 ms | **143.3 ms** |
+| 모델별 처리량 | 3.25 FPS | **10.53 FPS** |
 
-```toml
-[adapters]
-camera = "fixtures/video/sample02.mp4"
-```
+속도 모델, IMU, 화면 출력을 끈 상태에서 측정했다. [측정 조건과 원자료](docs/evaluation/inference-optimization/README.md)에 반복 횟수, 집계 방법과 단계별 결과를 정리했다.
 
-## C. 보드에서 실행하기
+### 실차 주행 기록
 
-보드에도 코드와 모델, 샘플 영상을 복사하고 A의 2단계처럼 가상환경을 만듭니다. 화면 없이 CPU 추론을 시험할 때는 `python -m pip install -e '.[replay,cpu-inference]'`로 의존성을 설치합니다.
+2026년 12월 8~9일 TDA4VM SK와 RealSense D435i에서 수집한 16회 주행을 집계했다.
 
-**화면 출력 선택.** 디스플레이 출력 없이 실행하려면 `config.toml`의 `[view]`를 아래처럼 바꿉니다.
+| 누적 기록 시간 | 카메라 프레임 | 모델별 결과 | 황색 로그 | 추론 오류 |
+| ---: | ---: | ---: | ---: | ---: |
+| 3시간 7분 6초 | 93,283 | 92,655 | 35건 | 0건 |
 
-```toml
-[view]
-mode = "none"
-```
+여러 개발 버전의 마지막 디스크 체크포인트까지 합산했다. 황색 로그는 같은 신호에서 여러 번 기록될 수 있다. IMU 적분 속도에 200 km/h를 넘는 이상값이 있어 속도와 판정 정확도는 추가 검증이 필요하다. [주행별 통계와 한계](docs/evaluation/road-tests/README.md) · [판정 변화 기록](docs/evaluation/road-tests/yellow-and-decision-events.csv)
 
-**CPU에서 TIDL 가속기로 전환하기.** 기본 설정은 세 모델을 CPU에서 실행합니다. 보드에서는 SDK와 호환되는 TI ONNX Runtime, NumPy, Pillow, OpenCV를 앱이 사용하는 Python 3.12 이상 환경에 준비합니다. SDK의 시스템 Python에 설치된 패키지를 쓰려면 새 가상환경을 `python3 -m venv --system-site-packages .venv`로 만들고, 아래 출력에 `TIDLExecutionProvider`가 있는지 확인합니다. [TI ONNX Runtime 실행 예제](https://github.com/TexasInstruments/edgeai-tidl-tools/blob/11_00_06_00/examples/osrt_python/ort/onnxrt_ep.py)
+## PC에서 실행
+
+Linux와 Python 3.12를 기준으로 한다. 카메라와 보드 없이 저장소에 포함된 영상과 ONNX 모델을 사용한다.
 
 ```bash
-.venv/bin/python -c 'import onnxruntime as ort; print(ort.get_available_providers())'
+git clone --branch main https://github.com/hwayou/jonghap-project-2.git
+cd jonghap-project-2
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[replay,cpu-inference,hud]'
+./run demo
 ```
 
-`config.toml`의 기존 `[adapters]`에서 가속할 모델의 파일명을 `onnx.py`에서 `tidl.py`로 바꿉니다.
+영상 시각으로 **8~10초** 부근에서 황색 신호와 판정 변화를 확인할 수 있다. 기본 동기 모드는 각 프레임의 추론을 기다리므로 실제 재생에는 더 오래 걸릴 수 있다. 화면이 없는 환경에서는 `./run demo --no-window --frames 3`으로 설치와 추론을 점검한다.
 
-```toml
-traffic = "src/dilemma_zone/adapters/outbound/model_inference/traffic/tidl.py"
-stopline = "src/dilemma_zone/adapters/outbound/model_inference/stopline/tidl.py"
-speed = "src/dilemma_zone/adapters/outbound/speed/tidl.py"
-```
+| 실행 환경 | 입력과 속도 | 추론과 화면 | 가이드 |
+| --- | --- | --- | --- |
+| PC · `./run demo` | MP4 · FlexiNet | ONNX Runtime CPU · SDL 창 | [영상 변경과 HUD 읽기](docs/guides/desktop.md) |
+| TDA4VM SK · `./run` | D435i · IMU 적분 | TIDL · KMS/HDMI | [보드 준비](docs/guides/board.md) · [주행 기록](docs/guides/road-test.md) |
 
-각 어댑터는 해당 모델 패키지의 `artifacts/`를 읽습니다. CPU로 돌아갈 때는 해당 어댑터를 `onnx.py`로 바꿉니다.
+## 저장소 구성
 
-**실행 통계 확인.**
-
-```bash
-./run --stats
-```
-
-실행이 끝나면 터미널 마지막 줄에 `run_stats`가 표시됩니다. 여기서 프레임 누락, 모델별 추론 결과, 앱의 평균 CPU 사용률을 확인합니다.
-
-| 항목 | 내용 |
+| 경로 | 내용 |
 | --- | --- |
-| 프레임 | 파일 전체를 재생했다면 `source_file_frames`(영상 메타데이터)와 `captured_frames`(수집)을 비교합니다. `probe_skipped_frames`는 수집 후 프레임 로그에서 건너뛴 수입니다. |
-| 추론 | `models`에서 신호등·정지선별 성공(`succeeded`), 호출 후 실패(`failed`), 수집 후 미처리(`skipped`)를 확인합니다. |
-| CPU | `process_cpu_percent`는 앱 실행 구간의 프로세스 평균입니다. 코어 하나를 계속 사용하면 100%입니다. |
+| [src/dilemma_zone/](src/dilemma_zone/) | [판정 규칙](src/dilemma_zone/domain/), [유스케이스와 포트](src/dilemma_zone/application/), [장치·모델·출력 어댑터](src/dilemma_zone/adapters/) |
+| [configs/](configs/) | [PC 재생](configs/desktop.toml) 및 [보드 실행](configs/board.toml) 설정 |
+| [models/](models/README.md) · [fixtures/video/](fixtures/video/) | 모델 출처와 입출력, TIDL 산출물, 재생용 샘플 |
+| [docs/architecture/](docs/architecture/overview.md) | 데이터 흐름, 판정식, [편집용 설계 도면](docs/architecture/driving-system.drawio) |
+| [docs/evaluation/](docs/evaluation/) | 추론 최적화 실험과 실차 주행 집계 |
+| [tests/](tests/) · [개발 가이드](CONTRIBUTING.md) | 단위·통합 테스트, CPU 재생 검증과 개발 절차 |
 
-**가속기 로그 확인.** TIDL은 지원하는 연산을 가속기에 배정하고 나머지는 CPU에서 실행할 수 있습니다. TDA4VM SK(Edge AI Starter Kit SDK)에서는 아래 두 터미널을 열어 실제 추론 중 `C7x_1`의 레이어 실행 사이클을 확인합니다. [TI 가속기 로그 안내](https://software-dl.ti.com/codegen/docs/tvm/tvm_tidl_users_guide/infering.html#debugging-inference)
+## 팀과 역할
 
-```bash
-# 터미널 1 · C7x 로그 열기
-/opt/vx_app_arm_remote_log.out
-
-# 터미널 2 · 저장소 루트에서 TIDL 추론 로그를 켜고 실행
-TIDL_RT_DEBUG=1 ./run
-```
-
-**보드 사용률 확인.** TI의 `perf_stats`를 Release로 빌드한 보드에서는 별도 SSH 터미널에서 A72·C7x 부하와 지원되는 하드웨어 가속기별 사용률을 확인할 수 있습니다. [TI 빌드 및 출력 예시](https://github.com/TexasInstruments/edgeai-gst-apps/blob/main/scripts/perf_stats/README.md)
-
-```bash
-/opt/edgeai-gst-apps/scripts/perf_stats/bin/Release/perf_stats
-```
-
-## D. 영상에서 실물 카메라로 입력 교체하기
-
-아래 경로의 카메라 어댑터 스켈레톤 코드를 구현한 뒤, `config.toml`의 `[adapters]`에서 어댑터를 교체합니다.
- [카메라 스켈레톤](src/dilemma_zone/adapters/outbound/camera/_board.py)
-
-```toml
-[adapters]
-camera = "src/dilemma_zone/adapters/outbound/camera/_board.py"
-```
-
-## E. 주요 파일 위치
-
-| 위치 | 용도 |
+| 팀원 | 주요 담당 |
 | --- | --- |
-| `models/{traffic,stopline,speed}/model/` | 신호등·정지선·속도 ONNX 모델 위치 |
-| [adapters/outbound/](src/dilemma_zone/adapters/outbound/) | 카메라, 속도 센서, 모델 등의 어댑터 위치 |
-| [config.toml](config.toml) | 실행 설정 |
+| [오효택](https://github.com/namjinss) | 팀장, 보드 환경과 카메라·IMU 입력, 보드 실행 점검 |
+| [김성애](https://github.com/ksaeae) | 모델·데이터 조사와 선정, 인식 모델 실험과 비교 |
+| [이화유](https://github.com/hwayou) | 애플리케이션 구조와 판정 로직, 모델 변환과 보드 추론 최적화 |
+
+[보드 앱 v1 릴리스](https://github.com/hwayou/jonghap-project-2/releases/tag/v1) · [설계 결정 기록](docs/architecture/hexagonal-architecture.md) · [모델과 참고 자료](models/README.md)

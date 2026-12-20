@@ -2,7 +2,7 @@
 
 ## 상태 (Status)
 
-Proposed
+초기 설계 제안. 실제 적용 범위는 [현재 시스템 구조](overview.md)에서 확인할 수 있다.
 
 ## 맥락 (Context)
 

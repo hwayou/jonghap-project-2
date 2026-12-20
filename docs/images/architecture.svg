@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 372" width="1120" height="372" role="img" aria-labelledby="title desc">
+  <title id="title">딜레마존 판정 시스템의 데이터 흐름</title>
+  <desc id="desc">PC 영상과 보드 센서에서 얻은 직진 신호, 정지선 거리, 속도를 검증한 뒤 정지와 통과 조건을 각각 계산하고 HUD와 로그로 출력한다.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#507085"/>
+    </marker>
+    <style>
+      text {font: 16px 'Noto Sans CJK KR','Apple SD Gothic Neo','Malgun Gothic',sans-serif; fill:#40596c}
+      .label {font-weight:700;fill:#316b85;letter-spacing:1px}
+      .heading {font-size:20px;font-weight:700;fill:#132f43}
+      .white {fill:white}
+      .muted {fill:#c5dce9}
+      .box {fill:#fff;stroke:#c0d1dc;stroke-width:1.5}
+      .line {fill:none;stroke:#507085;stroke-width:2;marker-end:url(#arrow)}
+    </style>
+  </defs>
+  <rect width="1120" height="372" rx="16" fill="#f3f7fa"/>
+  <g text-anchor="middle">
+    <text class="label" x="132" y="45">01　입력</text>
+    <text class="label" x="424" y="45">02　인식과 추정</text>
+    <text class="label" x="734" y="45">03　황색 신호 판정</text>
+    <text class="label" x="1000" y="45">04　출력</text>
+    <rect class="box" x="28" y="83" width="208" height="104" rx="10"/>
+    <text class="heading" x="132" y="125">데스크톱</text>
+    <text x="132" y="157">MP4 영상</text>
+    <rect class="box" x="28" y="217" width="208" height="104" rx="10"/>
+    <text class="heading" x="132" y="258">TDA4VM SK</text>
+    <text x="132" y="290">D435i 영상 · 가속도</text>
+    <path d="M236 135H267V269H236 M267 107V297" fill="none" stroke="#507085" stroke-width="2"/>
+    <path class="line" d="M267 107H299"/><path class="line" d="M267 202H299"/><path class="line" d="M267 297H299"/>
+    <rect class="box" x="302" y="67" width="244" height="80" rx="10"/>
+    <text class="heading" x="424" y="100">신호등 검출</text>
+    <text x="424" y="127">직진 신호 · 황색 시각</text>
+    <rect class="box" x="302" y="162" width="244" height="80" rx="10"/>
+    <text class="heading" x="424" y="195">노면 분할</text>
+    <text x="424" y="222">정지선까지의 거리</text>
+    <rect class="box" x="302" y="257" width="244" height="80" rx="10"/>
+    <text class="heading" x="424" y="290">속도 추정</text>
+    <text x="424" y="317">FlexiNet 또는 IMU 적분</text>
+    <path class="line" d="M546 107H604"/><path class="line" d="M546 202H604"/><path class="line" d="M546 297H604"/>
+    <rect x="607" y="67" width="254" height="270" fill="#16394f" rx="12"/>
+    <text class="heading white" x="734" y="114">관측 검증</text>
+    <text class="muted" x="734" y="143">대상 일치 · 시각 차이</text>
+    <path d="M631 167H837" stroke="#55758b"/>
+    <text class="heading white" x="734" y="207">정지·통과 조건</text>
+    <text class="muted" x="734" y="241">제동 거리와 남은 거리</text>
+    <text class="muted" x="734" y="269">도달 시간과 남은 황색 시간</text>
+    <text x="734" y="309" style="fill:#ffda72;font-weight:700">GO · STOP · NEITHER</text>
+    <path class="line" d="M861 135H905"/><path class="line" d="M861 269H905"/>
+    <rect class="box" x="908" y="83" width="184" height="104" rx="10"/>
+    <text class="heading" x="1000" y="125">HUD</text>
+    <text x="1000" y="157">판정과 근거</text>
+    <rect class="box" x="908" y="217" width="184" height="104" rx="10"/>
+    <text class="heading" x="1000" y="258">실행 기록</text>
+    <text x="1000" y="290">콘솔 · 주행 로그</text>
+  </g>
+</svg>

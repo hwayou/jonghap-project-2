@@ -86,12 +86,13 @@ def run(args):
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     selected = {
-        role: f"src/dilemma_zone/adapters/outbound/model_inference/{role}/{args.backend}.py"
+        role: f"dilemma_zone.adapters.outbound.model_inference.{role}.{args.backend}:build"
         for role in ("traffic", "stopline")
     }
     settings = replace(
         settings,
-        adapters=replace(settings.adapters, **selected),
+        adapters=replace(settings.adapters, evidence="jsonl", speed="onnx", **selected),
+        logging=replace(settings.logging, enabled=True, road_test=False, path=None),
         buffer=replace(settings.buffer, max_in_flight=1),
         model_paths={k: v for k, v in settings.model_paths.items() if k != "speed"},
         adapter_options={**settings.adapter_options, "evidence": {"path": str(output / "evidence.jsonl")}},
@@ -175,7 +176,7 @@ def run(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("baseline", "ahead"))
-    parser.add_argument("--config", type=Path, default=Path("config.toml"))
+    parser.add_argument("--config", type=Path, default=Path("configs/desktop.toml"))
     parser.add_argument("--backend", choices=("tidl", "onnx"), default="tidl")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--frames", type=int)

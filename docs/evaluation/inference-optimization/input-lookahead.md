@@ -30,11 +30,11 @@ ONNX Runtime CPU로 `sample01_1440x810_15fps.mp4` 전체 260프레임을 15 Hz�
 
 ## 보드에서 같은 조건으로 측정
 
-저장소 루트에서 위 영상과 ROI를 설정한 `config.toml`로 실행한다. 출력 경로는 실행마다 새 디렉터리를 사용한다.
+저장소 루트에서 [데스크톱 가이드](../../guides/desktop.md)의 1440×810·15 FPS 영상을 만든다. `configs/desktop.toml`을 `configs/lookahead.local.toml`로 복사하고 `[adapters].camera`에 `"../fixtures/video/sample01_1440x810_15fps.mp4"`, `[adapter_options.traffic]`에 `input_crop_origin = [240, 104]`를 지정한다. 출력 경로는 실행마다 새 디렉터리를 사용한다.
 
 ```sh
-PYTHONPATH=src python3 docs/evaluation/issue-88/input-lookahead.py baseline --output /tmp/roi-baseline-1
-PYTHONPATH=src python3 docs/evaluation/issue-88/input-lookahead.py ahead --output /tmp/roi-ahead-1
+PYTHONPATH=src python3 docs/evaluation/inference-optimization/input-lookahead.py baseline --config configs/lookahead.local.toml --output /tmp/roi-baseline-1
+PYTHONPATH=src python3 docs/evaluation/inference-optimization/input-lookahead.py ahead --config configs/lookahead.local.toml --output /tmp/roi-ahead-1
 ```
 
 기본 백엔드는 TIDL이다. `batches.csv`에는 각 배치의 프레임 ID, 디코딩 직후 수신 시각, 두 결과가 상태 저장소에 반영된 시각을 기록한다. TIDL 실행에서는 각 세션의 실행 시작·종료 시각도 기록한다. `summary.json`의 P95는 게시된 배치의 수신→반영 지연으로 계산하고, FPS는 모델별 성공 건수를 재생 경과 시간으로 나눈다. TIDL 배치 간 공백은 두 모델 중 마지막 종료에서 다음 배치의 첫 시작까지다.

@@ -38,7 +38,7 @@
 | --- | --- | --- |
 | RGB·정지선·신호등 전처리 최적화 | 위의 [실행 통계](app-runs.csv), [배치 지연](batch-samples.csv), [단계 표본](stage-samples.csv) | 1920×1080, 신호등·정지선 TIDL. 최고 처리량과 실차 검출 정확도는 별도 지표다. |
 | 모델 입력 ROI와 HUD | [실제 영상의 두 ROI](hud/roi-preview.png), [이전 검출을 표시한 장면](hud/held-preview.png), [전처리 동등성 테스트](../../../tests/test_stopline_normalization.py) | 별도 실행에서 얻은 데스크톱 화면. ROI 범위를 줄이면 검출 대상도 달라진다. |
-| RealSense·KMS 출력 | [카메라 포맷 및 깊이 정렬 검증](../../../tests/test_realsense_camera.py), [보드 구동 설정](../../../config.toml) | 카메라 입력 변환은 모의 SDK 테스트, 가속도 스트림은 아래 실물 측정으로 확인했다. |
+| RealSense·KMS 출력 | [카메라 포맷 및 깊이 정렬 검증](../../../tests/test_realsense_camera.py), [보드 구동 설정](../../../configs/board.toml) | 카메라 입력 변환은 모의 SDK 테스트, 가속도 스트림은 아래 실물 측정으로 확인했다. |
 | 교대 실행 | [조건별 CPU·C7x·호출 수](alternating-load.csv), [측정 방법](alternating-load.md) | 519프레임, 네 조건 각각 한 번 완주. |
 | 입력 한 배치 선행 준비 | [4회 실행 요약](input-lookahead-board-runs.csv), [1,038개 배치 시각](input-lookahead-board-batches.csv), [실험 방법](input-lookahead.md) | 1440×810·15 Hz·260프레임, 기준–선행–선행–기준 순서. |
 | FlexiNet 시간 합성곱의 TIDL용 변환 | [동일 입력의 원본·변환 출력 20쌍](temporal-speed/windows.csv), [재현 코드](temporal-speed/compare.py) | sample09–12의 13프레임 구간에서 CPU FP32로 비교. 최대 절대 차이 0.000075 m/s 미만. 차량 속도 정답과의 오차는 측정하지 않았다. |
@@ -47,4 +47,4 @@
 | **속도·가속도 칼만 필터** | [합성 입력과 22개 계산 단계](speed-kalman/synthetic.csv), [재현 코드](speed-kalman/synthetic.py), [어댑터 통합 테스트](../../../tests/test_visual_imu_speed.py) | 지연된 영상 관측 10→14 m/s 및 일정 가속도 2 m/s²를 사용하는 결정적 예제. 실물 IMU 적분판의 보드 측정과 구분한다. |
 | 황색 첫 판정 유지·교차로 통과·속도 시차 | [판정 회귀 테스트](../../../tests/test_application.py), [HUD 테스트](../../../tests/test_hud_view.py), [재생·추적 테스트](../../../tests/test_replay_approach.py) | 합성 시계로 정지·미검출·재검출·시차 경계와 만료 동작을 검증한다. |
 
-재현 코드는 저장소 루트에서 `PYTHONPATH=src python3 <스크립트 경로>`로 실행한다. CSV는 표준 출력으로 기록된다. 황색 보드 CSV의 `first_yellow_ns`와 `uncertainty_ns`는 영상 기준 나노초이고, `observation_frame`은 실제로 사용한 관측이다. 칼만 CSV의 `speed_variance_m2_s2`는 필터가 추정한 속도 분산이다. IMU 표의 `fused_outputs`는 한 번 이상 관측한 서로 다른 융합 출력 수이며 TIDL 실험은 20건에서 종료했다.
+HMM 재생에는 당시 [06d2db2 코드](https://github.com/hwayou/jonghap-project-2/tree/06d2db2)와 그 커밋에 포함된 스크립트를 함께 사용한다. 나머지 재현 코드는 저장소 루트에서 `PYTHONPATH=src python3 <스크립트 경로>`로 실행한다. CSV는 표준 출력으로 기록된다. 황색 보드 CSV의 `first_yellow_ns`와 `uncertainty_ns`는 영상 기준 나노초이고, `observation_frame`은 실제로 사용한 관측이다. 칼만 CSV의 `speed_variance_m2_s2`는 필터가 추정한 속도 분산이다. IMU 표의 `fused_outputs`는 한 번 이상 관측한 서로 다른 융합 출력 수이며 TIDL 실험은 20건에서 종료했다.

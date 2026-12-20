@@ -1,10 +1,11 @@
-# 딜레마존 애플리케이션 설계 초안
+# 딜레마존 애플리케이션 초기 설계 기록
 
-- 상태: 검토용 초안
+> 개발 초기의 설계 제안과 검토 항목을 보존한 문서다. 현재 구조와 실행 흐름은 [시스템 구조](overview.md)에서 설명한다.
+
 - 작업: [#63 판정·상태·알림 계약](https://github.com/hwayou/jonghap-project-2/issues/63)
 - 기준: [PRD 002](https://github.com/hwayou/jonghap-project-2/discussions/47)
 - 연결: [#49 입력 계약](https://github.com/hwayou/jonghap-project-2/issues/49), [DTO 초안 PR #80](https://github.com/hwayou/jonghap-project-2/pull/80)
-- 초기 구현: [앱 코어 실행·검증·후속 작업](../README.md#앱-코어)
+- 현재 실행 방법은 [PC 재생 가이드](../guides/desktop.md)를 참고한다.
 - 구현 상태: UC-01A 하드웨어 수집·UC-01B 모델 추론, 입력 버퍼와 State 관측 영역을 분리한 초기 구현이 있다. 실제 장치·모델과 최종 DTO는 후속 검토한다. UC-01A·B는 기존 UC-02~04와 구분하기 위한 임시 식별자다.
 
 ## 목차
@@ -39,7 +40,7 @@
 
 보드에서 구동하는 프로그램은 앱 핵심, 어댑터, 이들을 조립하는 실행 진입점으로 구성한다. 알고리즘과 앱 핵심의 경계는 코드의 책임·의존 경계다. 하나의 프로그램·프로세스에서 함께 실행할 수 있으며, 컴포넌트 수를 두 개로 제한할 필요는 없다.
 
-**실행 준비:** [bootstrap.py](../src/dilemma_zone/bootstrap.py)의 `main()`은 아래 네 단계를 호출한다. 기본 실행은 설정한 구성으로 한 번 처리하며, 네 판정 조합은 별도 [demo.py](../src/dilemma_zone/demo.py)에서 실행한다.
+**실행 준비:** [bootstrap.py](../../src/dilemma_zone/bootstrap.py)의 `main()`은 아래 네 단계를 호출한다. 기본 실행은 설정한 구성으로 한 번 처리하며, 네 판정 조합은 초기 설계의 별도 데모 모듈에서 실행하도록 구상했다.
 
 ```mermaid
 flowchart LR
@@ -282,7 +283,7 @@ HUD는 `DrivingState`를 읽는 출력 어댑터다. 런타임을 구동하는 �
 
 포트와 전용 DTO는 `application/ports/<기능>/port.py`, `dto.py`에 함께 둔다.
 여러 기능이 공유하는 시각·관측·주행 맥락·전달 결과는 `ports/common/dto.py`에 둔다.
-현재 시각과 속도 관측 조회는 공통 DTO를 사용한다. 영상 기반 속도 어댑터 내부의 추정기는 프레임 구간을 담은 `SpeedEstimationInput`을 받는다. [기능별 포트와 DTO](../src/dilemma_zone/application/ports/)
+현재 시각과 속도 관측 조회는 공통 DTO를 사용한다. 영상 기반 속도 어댑터 내부의 추정기는 프레임 구간을 담은 `SpeedEstimationInput`을 받는다. [기능별 포트와 DTO](../../src/dilemma_zone/application/ports/)
 
 앱의 상태·결정은 `driving_state.py`에, 상태의 보관·갱신은 `state_store.py`에 둔다.
 상태는 공통 데이터와 센서·모델·계산 DTO를 사용한다. 알림·출력·기록 요청 DTO는
